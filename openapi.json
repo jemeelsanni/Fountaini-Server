@@ -3582,6 +3582,27 @@
           "label"
         ]
       },
+      "EarlyYearsRatings": {
+        "type": "object",
+        "properties": {
+          "ratableSections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ratings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RatingWithTrait"
+            }
+          }
+        },
+        "required": [
+          "ratableSections",
+          "ratings"
+        ]
+      },
       "AttendanceSession": {
         "type": "object",
         "properties": {
@@ -16108,7 +16129,7 @@
     },
     "/api/principal-comment-templates": {
       "get": {
-        "summary": "List the head of school's predefined comments, each for a range of report-card averages (inclusive). Every template covering a card's average is a suggestion; the first by `order` fills an empty principalComment when the card is published.",
+        "summary": "List the head of school's predefined comments, each for a range of report-card averages (inclusive). Every template covering a card's average is a suggestion; the first by `order` fills an empty principalComment when the card is published. An Early Years card has no average score, so it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -16968,7 +16989,7 @@
     "/api/classes/{id}/results/{termId}/ratings": {
       "put": {
         "summary": "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. Ratings belong to one report card: `programme` picks it (default: the class's own programme). MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise).",
-        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card (programme=MADRASSAH).",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card (programme=MADRASSAH). On an Early Years class's Western card, also a subject teacher of the class, for the EARLY_YEARS checklist section their subject matches — every trait in the batch must be in one of their sections.",
         "x-roles": [
           "ADMIN",
           "TEACHER"
@@ -17125,6 +17146,100 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/classes/{id}/results/{termId}/early-years-ratings": {
+      "get": {
+        "summary": "A class's Early Years checklist ratings for a term (its Western card), for its actively-enrolled students, with `ratableSections`: the checklist sections the caller may rate — every section for an admin or the form teacher, else those matching the Western subjects they teach in this class (the Literacy teacher rates the Literacy section).",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, the class's form teacher, or a subject teacher of this Early Years class whose subject matches an EARLY_YEARS checklist section.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "termId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlyYearsRatings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
                 }
               }
             }

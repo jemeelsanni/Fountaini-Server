@@ -365,3 +365,121 @@ describe("PATCH /api/results/:id/early-years", () => {
     expect(finalized.body.error.message).toMatch(/^Early Years details can only be written directly before the result is published/);
   });
 });
+
+/// An Early Years class: a subject teacher rates the checklist section their
+/// subject matches, and nothing else.
+async function setupEarlyYearsWorld() {
+  const { token: adminToken } = await createAdmin("admin@test.local");
+  const session = await createCurrentAcademicSession("2026/2027");
+  const term = await createTermForSession(session.id, "First Term", 1);
+  const klass = await createClass("Nursery 1", "A");
+  const student = await createBareStudent("ADM-001");
+  await enrollStudent(student.id, klass.id, session.id);
+
+  const { staff: formTeacherStaff, token: formTeacherToken } = await createTeacher("form-teacher@test.local");
+  await prisma.classFormTeacher.create({
+    data: { classId: klass.id, teacherId: formTeacherStaff.id, academicSessionId: session.id },
+  });
+
+  // "Practical Life" rates "Montessori Practical Life" (an alias); "Sensorial"
+  // matches no section.
+  const { staff: teacherStaff, token: teacherToken } = await createTeacher("subject-teacher@test.local");
+  for (const [name, code] of [
+    ["Literacy", "LIT"],
+    ["Practical Life", "PRL"],
+    ["Sensorial", "SEN"],
+  ] as const) {
+    const subject = await createSubject(name, code);
+    await prisma.classSubjectAssignment.create({
+      data: { classId: klass.id, subjectId: subject.id, teacherId: teacherStaff.id, academicSessionId: session.id },
+    });
+  }
+
+  const trait = (section: string, name: string, order: number) =>
+    prisma.trait.create({
+      data: { academicSessionId: session.id, category: "EARLY_YEARS", section, name, order },
+    });
+  const literacy = await trait("Literacy", "Reads simple sentences", 1);
+  const practicalLife = await trait("Montessori Practical Life", "Care of environment", 2);
+  const numeracy = await trait("Numeracy", "Identifies colours", 3);
+
+  return { adminToken, term, klass, student, formTeacherToken, teacherToken, literacy, practicalLife, numeracy };
+}
+
+describe("Early Years checklist ratings by subject teachers", () => {
+  it("lets a subject teacher rate their own sections, before any report card exists", async () => {
+    const world = await setupEarlyYearsWorld();
+
+    const res = await request(server)
+      .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+      .set("Authorization", `Bearer ${world.teacherToken}`)
+      .send({
+        entries: [
+          { studentId: world.student.id, traitId: world.literacy.id, value: 4 },
+          { studentId: world.student.id, traitId: world.practicalLife.id, value: 1 },
+        ],
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(2);
+  });
+
+  it("refuses the whole batch when any item is outside their sections", async () => {
+    const world = await setupEarlyYearsWorld();
+
+    const res = await request(server)
+      .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+      .set("Authorization", `Bearer ${world.teacherToken}`)
+      .send({
+        entries: [
+          { studentId: world.student.id, traitId: world.literacy.id, value: 4 },
+          { studentId: world.student.id, traitId: world.numeracy.id, value: 2 },
+        ],
+      });
+    expect(res.status).toBe(403);
+    expect(await prisma.rating.count()).toBe(0);
+  });
+
+  it("refuses the Islamiyyah card", async () => {
+    const world = await setupEarlyYearsWorld();
+
+    const res = await request(server)
+      .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings?programme=MADRASSAH`)
+      .set("Authorization", `Bearer ${world.teacherToken}`)
+      .send({ entries: [{ studentId: world.student.id, traitId: world.literacy.id, value: 4 }] });
+    expect(res.status).toBe(403);
+  });
+
+  it("does not extend to a class that isn't Early Years", async () => {
+    const world = await setupEarlyYearsWorld();
+    await prisma.class.update({ where: { id: world.klass.id }, data: { gradeName: "Basic 1" } });
+
+    const res = await request(server)
+      .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+      .set("Authorization", `Bearer ${world.teacherToken}`)
+      .send({ entries: [{ studentId: world.student.id, traitId: world.literacy.id, value: 4 }] });
+    expect(res.status).toBe(403);
+  });
+
+  it("lists the class's checklist ratings with the sections the caller may rate", async () => {
+    const world = await setupEarlyYearsWorld();
+    await request(server)
+      .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+      .set("Authorization", `Bearer ${world.formTeacherToken}`)
+      .send({ entries: [{ studentId: world.student.id, traitId: world.numeracy.id, value: 3 }] })
+      .expect(200);
+
+    const asTeacher = await request(server)
+      .get(`/api/classes/${world.klass.id}/results/${world.term.id}/early-years-ratings`)
+      .set("Authorization", `Bearer ${world.teacherToken}`);
+    expect(asTeacher.status).toBe(200);
+    expect([...asTeacher.body.ratableSections].sort()).toEqual(["Literacy", "Montessori Practical Life"]);
+    expect(asTeacher.body.ratings).toHaveLength(1);
+    expect(asTeacher.body.ratings[0].trait.section).toBe("Numeracy");
+
+    const asFormTeacher = await request(server)
+      .get(`/api/classes/${world.klass.id}/results/${world.term.id}/early-years-ratings`)
+      .set("Authorization", `Bearer ${world.formTeacherToken}`);
+    expect(asFormTeacher.status).toBe(200);
+    expect(asFormTeacher.body.ratableSections).toHaveLength(3);
+  });
+});

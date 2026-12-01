@@ -1,6 +1,8 @@
-import type { Prisma } from "../../../generated/prisma/index.js";
+import type { Prisma, Programme } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
+import { EARLY_YEARS_MAX_RATING } from "../ratings/ratings.schemas.js";
+import { isEarlyYearsGrade } from "../ratings/earlyYearsSections.js";
 import type {
   CreatePrincipalCommentTemplateBody,
   UpdatePrincipalCommentTemplateBody,
@@ -47,6 +49,40 @@ export async function deletePrincipalCommentTemplate(id: string) {
   if (count === 0) {
     throw AppError.notFound("Comment template not found");
   }
+}
+
+/// The "average" the comment bank matches a card on. A scored card uses its
+/// averageScore. An Early Years card (an Early Years class's Western card)
+/// has no scores, so it uses the child's average checklist rating as a
+/// percentage of the full four stars: ★★★★ 100%, ★★★ 75%, ★★ 50%, ★ 25%.
+/// Null when there's neither. Mirrored on the frontend
+/// (starRatingPercent, packages/api/results.ts) — keep them in step.
+export async function commentBankAverage(
+  db: Prisma.TransactionClient,
+  card: {
+    studentId: string;
+    termId: string;
+    programme: Programme;
+    averageScore: Prisma.Decimal | null;
+    gradeName: string;
+  },
+): Promise<number | null> {
+  if (card.averageScore !== null) {
+    return card.averageScore.toNumber();
+  }
+  if (card.programme !== "ACADEMIC" || !isEarlyYearsGrade(card.gradeName)) {
+    return null;
+  }
+  const { _avg } = await db.rating.aggregate({
+    where: {
+      studentId: card.studentId,
+      termId: card.termId,
+      programme: "ACADEMIC",
+      trait: { category: "EARLY_YEARS" },
+    },
+    _avg: { value: true },
+  });
+  return _avg.value === null ? null : Math.round((_avg.value / EARLY_YEARS_MAX_RATING) * 10000) / 100;
 }
 
 /// The comment a card with this average gets when it's published without
