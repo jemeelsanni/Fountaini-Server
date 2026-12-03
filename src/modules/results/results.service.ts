@@ -14,7 +14,7 @@ import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { writeAuditLog } from "../audit/audit.service.js";
 import { withBalance } from "../fees/fees.service.js";
-import { pickPrincipalComment } from "./principalComments.js";
+import { commentBankAverage, pickPrincipalComment } from "./principalComments.js";
 import { cardsForClass, enrollmentsForCard, subjectCardWhere } from "./reportCards.js";
 import type {
   ComputeResultsBody,
@@ -632,7 +632,9 @@ async function finalizeResultIfStatus(
   const result = await prisma.result.findUnique({
     where: { id },
     include: {
-      enrollment: { select: { classId: true, academicSessionId: true, class: { select: { programme: true } } } },
+      enrollment: {
+        select: { classId: true, academicSessionId: true, class: { select: { programme: true, gradeName: true } } },
+      },
     },
   });
   if (!result) {
@@ -661,7 +663,8 @@ async function finalizeResultIfStatus(
   }
 
   // Published with no head-of-school comment: take the comment bank's pick
-  // for this card's average, as part of publishing (not an override). After
+  // for this card's average (an Early Years card's star rating as a %, see
+  // commentBankAverage), as part of publishing (not an override). After
   // the status write, so publishing stays one atomic step that a racing
   // recompute can't slip into; conditional on the comment still being
   // empty, so nothing the admin wrote is ever replaced.
@@ -670,7 +673,14 @@ async function finalizeResultIfStatus(
   // below) — the admin can still add the comment via override.
   if (result.principalComment === null) {
     try {
-      const picked = await pickPrincipalComment(prisma, result.averageScore);
+      const average = await commentBankAverage(prisma, {
+        studentId: result.studentId,
+        termId: result.termId,
+        programme: result.programme,
+        averageScore: result.averageScore,
+        gradeName: result.enrollment.class.gradeName,
+      });
+      const picked = await pickPrincipalComment(prisma, average);
       if (picked) {
         await prisma.result.updateMany({
           where: { id, status: "FINALIZED", principalComment: null },

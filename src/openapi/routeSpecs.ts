@@ -231,7 +231,12 @@ const SCOPE_NOTES = {
   canWriteClassRatings:
     "ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western " +
     "card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's " +
-    "Islamiyyah card (programme=MADRASSAH).",
+    "Islamiyyah card (programme=MADRASSAH). On an Early Years class's Western card, also a subject teacher " +
+    "of the class, for the EARLY_YEARS checklist section their subject matches — every trait in the batch " +
+    "must be in one of their sections.",
+  canReadClassEarlyYearsRatings:
+    "ADMIN, the class's form teacher, or a subject teacher of this Early Years class whose subject matches " +
+    "an EARLY_YEARS checklist section.",
   canReadClassRoster:
     "ADMIN, BURSAR, or a TEACHER assigned to teach some subject in this class for the resolved session — " +
     "not any teacher unconditionally (unlike GET /api/classes/:id/timetable's own rule), and not the " +
@@ -963,13 +968,31 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     responses: { 200: { description: "OK", schema: z.array(RatingWithTraitSchema) } },
     scopeNote: SCOPE_NOTES.canWriteClassRatings,
   },
+  "GET /api/classes/:id/results/:termId/early-years-ratings": {
+    summary:
+      "A class's Early Years checklist ratings for a term (its Western card), for its actively-enrolled " +
+      "students, with `ratableSections`: the checklist sections the caller may rate — every section for an " +
+      "admin or the form teacher, else those matching the Western subjects they teach in this class (the " +
+      "Literacy teacher rates the Literacy section).",
+    requestParams: ratingsClassTermParamsSchema,
+    responses: {
+      200: {
+        description: "OK",
+        schema: z
+          .object({ ratableSections: z.array(z.string()), ratings: z.array(RatingWithTraitSchema) })
+          .openapi("EarlyYearsRatings"),
+      },
+    },
+    scopeNote: SCOPE_NOTES.canReadClassEarlyYearsRatings,
+  },
 
   // --- principal comment bank ------------------------------------------------
   "GET /api/principal-comment-templates": {
     summary:
       "List the head of school's predefined comments, each for a range of report-card averages " +
       "(inclusive). Every template covering a card's average is a suggestion; the first by `order` fills " +
-      "an empty principalComment when the card is published.",
+      "an empty principalComment when the card is published. An Early Years card has no average score, so " +
+      "it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
     responses: { 200: { description: "OK", schema: z.array(PrincipalCommentTemplateSchema) } },
   },
   "POST /api/principal-comment-templates": {

@@ -302,6 +302,57 @@ describe("head of school's comment bank", () => {
     expect((await w.card()).principalComment).toBe("Written by the head.");
   });
 
+  it("matches an Early Years card on its star rating as a percentage", async () => {
+    const w = await setupWorld();
+    await seedBank(w.adminToken);
+    await prisma.class.update({ where: { id: w.klass.id }, data: { gradeName: "Nursery 1" } });
+    const session = await prisma.term.findUniqueOrThrow({ where: { id: w.term.id } });
+    const rate = async (values: number[]) => {
+      await prisma.rating.deleteMany();
+      await prisma.trait.deleteMany();
+      const traits = await Promise.all(
+        values.map((_, i) =>
+          prisma.trait.create({
+            data: {
+              academicSessionId: session.academicSessionId,
+              category: "EARLY_YEARS",
+              section: "Literacy",
+              name: `Item ${i}`,
+              order: i,
+            },
+          }),
+        ),
+      );
+      const res = await request(server)
+        .put(`/api/classes/${w.klass.id}/results/${w.term.id}/ratings`)
+        .set(auth(w.formToken))
+        .send({ entries: traits.map((t, i) => ({ studentId: w.student.id, traitId: t.id, value: values[i] })) });
+      expect(res.status).toBe(200);
+    };
+    const publish = async () => {
+      const { id } = await w.card();
+      await request(server).post(`/api/results/${id}/submit`).set(auth(w.formToken)).expect(200);
+      const res = await request(server).post(`/api/results/${id}/finalize`).set(auth(w.adminToken));
+      expect(res.status).toBe(200);
+      return res.body.principalComment as string | null;
+    };
+
+    // No scores: the admin opens the cards, the form teacher rates.
+    await request(server)
+      .post("/api/results/compute")
+      .set(auth(w.adminToken))
+      .send({ classId: w.klass.id, termId: w.term.id })
+      .expect(200);
+    expect((await w.card()).averageScore).toBeNull();
+
+    await rate([4, 4, 3, 4]); // 3.75 of 4 stars = 93.75%
+    expect(await publish()).toBe("Excellent work.");
+
+    await prisma.result.updateMany({ data: { status: "DRAFT", principalComment: null } });
+    await rate([2, 1]); // 1.5 of 4 stars = 37.5%
+    expect(await publish()).toBe("Keep working hard.");
+  });
+
   it("manages the bank (admin only) and rejects an inverted range", async () => {
     const { token: adminToken } = await createAdmin("bank-admin@test.local");
     const { token: teacherToken } = await createTeacher("bank-teacher@test.local");
