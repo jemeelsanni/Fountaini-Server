@@ -919,6 +919,9 @@
           "programme": {
             "$ref": "#/components/schemas/Programme"
           },
+          "category": {
+            "$ref": "#/components/schemas/ClassCategory"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -930,8 +933,22 @@
           "arm",
           "order",
           "programme",
+          "category",
           "createdAt"
         ]
+      },
+      "ClassCategory": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "EARLY_YEARS",
+          "BASIC",
+          "SECONDARY",
+          null
+        ],
+        "description": "Early Years, Basic 1-5 or Secondary; null on a Weekday Islamiyyah group. EARLY_YEARS classes are reported on the star checklist, not CA/exam scores."
       },
       "AcademicSession": {
         "type": "object",
@@ -11700,6 +11717,14 @@
                       "MADRASSAH"
                     ],
                     "default": "ACADEMIC"
+                  },
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "EARLY_YEARS",
+                      "BASIC",
+                      "SECONDARY"
+                    ]
                   }
                 },
                 "required": [

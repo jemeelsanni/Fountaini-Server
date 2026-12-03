@@ -305,7 +305,7 @@ describe("head of school's comment bank", () => {
   it("matches an Early Years card on its star rating as a percentage", async () => {
     const w = await setupWorld();
     await seedBank(w.adminToken);
-    await prisma.class.update({ where: { id: w.klass.id }, data: { gradeName: "Nursery 1" } });
+    await prisma.class.update({ where: { id: w.klass.id }, data: { category: "EARLY_YEARS" } });
     const session = await prisma.term.findUniqueOrThrow({ where: { id: w.term.id } });
     const rate = async (values: number[]) => {
       await prisma.rating.deleteMany();

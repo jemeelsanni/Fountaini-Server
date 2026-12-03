@@ -1,6 +1,6 @@
 import type { Programme } from "../../generated/prisma/index.js";
 import { prisma } from "../db/client.js";
-import { isEarlyYearsGrade, subjectRatesSection } from "../modules/ratings/earlyYearsSections.js";
+import { isEarlyYearsClass, subjectRatesSection } from "../modules/ratings/earlyYearsSections.js";
 import type { Principal } from "./types.js";
 
 /// Shared by resolveStudentAccessLevel's TEACHER branch and
@@ -552,8 +552,11 @@ export async function earlyYearsSectionsTaughtBy(
   classId: string,
   academicSessionId: string,
 ): Promise<string[]> {
-  const klass = await prisma.class.findUnique({ where: { id: classId }, select: { programme: true, gradeName: true } });
-  if (!klass || klass.programme !== "ACADEMIC" || !isEarlyYearsGrade(klass.gradeName)) {
+  const klass = await prisma.class.findUnique({
+    where: { id: classId },
+    select: { programme: true, category: true },
+  });
+  if (!klass || !isEarlyYearsClass(klass)) {
     return [];
   }
   const assignments = await prisma.classSubjectAssignment.findMany({

@@ -1,3 +1,5 @@
+import type { ClassCategory, Programme } from "../../../generated/prisma/index.js";
+
 /// Which Early Years checklist section a subject's teacher rates. On the
 /// school's Early Years report (fia-frontend/pdf/Fountain-I Early Years
 /// Report.pdf) children aren't scored per subject: they're rated 1-4 stars
@@ -37,8 +39,11 @@ export function subjectRatesSection(subjectName: string, section: string): boole
   return subject === target || SECTION_ALIASES[subject] === target;
 }
 
-/// An Early Years class, by grade name — the API has no class "section"
-/// field. Same match as the frontend's isEarlyYearsGrade.
-export function isEarlyYearsGrade(gradeName: string): boolean {
-  return /cr[eè]che|play\s*group|pre[-\s]?nursery|nursery|\bkg\b|kindergarten/i.test(gradeName);
+/// An Early Years academic class. The stored category is the only source
+/// of truth: a class is Early Years exactly when it's academic and its
+/// category is EARLY_YEARS. The grade name is never consulted — a class
+/// with no category gets the normal Basic report. Same rule as the
+/// frontend's isEarlyYearsClass.
+export function isEarlyYearsClass(klass: { programme: Programme; category: ClassCategory | null }): boolean {
+  return klass.programme === "ACADEMIC" && klass.category === "EARLY_YEARS";
 }

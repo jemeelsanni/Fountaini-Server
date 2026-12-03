@@ -633,7 +633,7 @@ async function finalizeResultIfStatus(
     where: { id },
     include: {
       enrollment: {
-        select: { classId: true, academicSessionId: true, class: { select: { programme: true, gradeName: true } } },
+        select: { classId: true, academicSessionId: true, class: { select: { programme: true, category: true } } },
       },
     },
   });
@@ -678,7 +678,7 @@ async function finalizeResultIfStatus(
         termId: result.termId,
         programme: result.programme,
         averageScore: result.averageScore,
-        gradeName: result.enrollment.class.gradeName,
+        klass: result.enrollment.class,
       });
       const picked = await pickPrincipalComment(prisma, average);
       if (picked) {
