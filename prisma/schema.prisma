@@ -430,6 +430,19 @@ enum Programme {
   MADRASSAH
 }
 
+/// Which part of the school an academic class belongs to. It decides the
+/// report: EARLY_YEARS (Creche, Play group, Pre-Nursery, Nursery) is the
+/// star-rated checklist, not CA/exam scores. The only source of truth for
+/// that decision (see isEarlyYearsClass — the grade name is never checked).
+/// Null on a Weekday Islamiyyah group; the migration backfilled existing
+/// academic classes from their names, and anything it couldn't place stays
+/// null and reports as Basic.
+enum ClassCategory {
+  EARLY_YEARS
+  BASIC
+  SECONDARY
+}
+
 model Class {
   id        String    @id @default(cuid())
   gradeName String // e.g. "JSS1", "Primary 4"
@@ -437,6 +450,9 @@ model Class {
   arm       String? // e.g. "A", "B"
   order     Int // display / promotion order across grade levels
   programme Programme @default(ACADEMIC)
+  /// Set when the class is created (an academic class must have one); see
+  /// ClassCategory.
+  category  ClassCategory?
   createdAt DateTime  @default(now())
 
   enrollments             Enrollment[]

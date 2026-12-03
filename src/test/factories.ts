@@ -130,8 +130,8 @@ export function createCurrentAcademicSession(name: string) {
   });
 }
 
-export function createClass(gradeName: string, arm?: string) {
-  return prisma.class.create({ data: { gradeName, arm, order: 1 } });
+export function createClass(gradeName: string, arm?: string, category?: "EARLY_YEARS" | "BASIC" | "SECONDARY") {
+  return prisma.class.create({ data: { gradeName, arm, order: 1, category } });
 }
 
 export function createSubject(name: string, code: string) {

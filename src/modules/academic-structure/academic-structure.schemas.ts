@@ -28,15 +28,38 @@ export const createTermSchema = z
   });
 export type CreateTermBody = z.infer<typeof createTermSchema>;
 
-export const createClassSchema = z.object({
-  gradeName: z.string().min(1),
-  arm: z.string().min(1).optional(),
-  order: z.coerce.number().int().nonnegative(),
-  /// MADRASSAH for a Weekday Madrasa group — its students get a separate
-  /// Islamiyyah result alongside their academic class's. Fixed at creation:
-  /// there's no route that edits it, since enrollments copy it.
-  programme: z.enum(["ACADEMIC", "MADRASSAH"]).default("ACADEMIC"),
-});
+export const CLASS_CATEGORIES = ["EARLY_YEARS", "BASIC", "SECONDARY"] as const;
+
+export const createClassSchema = z
+  .object({
+    gradeName: z.string().min(1),
+    arm: z.string().min(1).optional(),
+    order: z.coerce.number().int().nonnegative(),
+    /// MADRASSAH for a Weekday Madrasa group — its students get a separate
+    /// Islamiyyah result alongside their academic class's. Fixed at creation:
+    /// there's no route that edits it, since enrollments copy it.
+    programme: z.enum(["ACADEMIC", "MADRASSAH"]).default("ACADEMIC"),
+    /// Required for an academic class, not allowed on a Weekday Islamiyyah
+    /// group. EARLY_YEARS classes are reported on the star checklist rather
+    /// than CA/exam scores. Fixed at creation, like programme.
+    category: z.enum(CLASS_CATEGORIES).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.programme === "ACADEMIC" && !data.category) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["category"],
+        message: "Choose the class's category: EARLY_YEARS, BASIC or SECONDARY",
+      });
+    }
+    if (data.programme === "MADRASSAH" && data.category) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["category"],
+        message: "A Weekday Islamiyyah group has no category",
+      });
+    }
+  });
 export type CreateClassBody = z.infer<typeof createClassSchema>;
 
 export const listClassStudentsQuerySchema = z.object({

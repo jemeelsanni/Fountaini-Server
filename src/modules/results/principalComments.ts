@@ -1,8 +1,8 @@
-import type { Prisma, Programme } from "../../../generated/prisma/index.js";
+import type { ClassCategory, Prisma, Programme } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
 import { EARLY_YEARS_MAX_RATING } from "../ratings/ratings.schemas.js";
-import { isEarlyYearsGrade } from "../ratings/earlyYearsSections.js";
+import { isEarlyYearsClass } from "../ratings/earlyYearsSections.js";
 import type {
   CreatePrincipalCommentTemplateBody,
   UpdatePrincipalCommentTemplateBody,
@@ -64,13 +64,13 @@ export async function commentBankAverage(
     termId: string;
     programme: Programme;
     averageScore: Prisma.Decimal | null;
-    gradeName: string;
+    klass: { programme: Programme; category: ClassCategory | null };
   },
 ): Promise<number | null> {
   if (card.averageScore !== null) {
     return card.averageScore.toNumber();
   }
-  if (card.programme !== "ACADEMIC" || !isEarlyYearsGrade(card.gradeName)) {
+  if (card.programme !== "ACADEMIC" || !isEarlyYearsClass(card.klass)) {
     return null;
   }
   const { _avg } = await db.rating.aggregate({

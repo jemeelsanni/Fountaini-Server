@@ -410,6 +410,11 @@ export const ClassSchema = z
     arm: z.string().nullable(),
     order: z.number().int(),
     programme: ProgrammeSchema,
+    category: z.enum(["EARLY_YEARS", "BASIC", "SECONDARY"]).nullable().openapi("ClassCategory", {
+      description:
+        "Early Years, Basic 1-5 or Secondary; null on a Weekday Islamiyyah group. EARLY_YEARS classes are " +
+        "reported on the star checklist, not CA/exam scores.",
+    }),
     createdAt: isoDateTime(),
   })
   .openapi("Class");

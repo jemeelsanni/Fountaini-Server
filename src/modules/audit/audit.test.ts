@@ -35,7 +35,7 @@ describe("admin mutation auditing", () => {
     const res = await request(server)
       .post("/api/classes")
       .set("Authorization", `Bearer ${token}`)
-      .send({ gradeName: "JSS1", arm: "A", order: 1 });
+      .send({ gradeName: "JSS1", arm: "A", order: 1, category: "SECONDARY" });
     expect(res.status).toBe(201);
 
     const entry = await waitForAuditLog("Class", res.body.id as string);
@@ -66,7 +66,7 @@ describe("admin mutation auditing", () => {
     const res = await request(server)
       .post("/api/classes")
       .set("Authorization", `Bearer ${token}`)
-      .send({ gradeName: "SS3", order: 1 });
+      .send({ gradeName: "SS3", order: 1, category: "SECONDARY" });
     expect(res.status).toBe(403);
 
     // Give any (incorrect) write a moment to land, then assert it didn't.

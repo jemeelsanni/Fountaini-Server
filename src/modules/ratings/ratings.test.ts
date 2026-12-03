@@ -372,7 +372,7 @@ async function setupEarlyYearsWorld() {
   const { token: adminToken } = await createAdmin("admin@test.local");
   const session = await createCurrentAcademicSession("2026/2027");
   const term = await createTermForSession(session.id, "First Term", 1);
-  const klass = await createClass("Nursery 1", "A");
+  const klass = await createClass("Nursery 1", "A", "EARLY_YEARS");
   const student = await createBareStudent("ADM-001");
   await enrollStudent(student.id, klass.id, session.id);
 
@@ -451,13 +451,33 @@ describe("Early Years checklist ratings by subject teachers", () => {
 
   it("does not extend to a class that isn't Early Years", async () => {
     const world = await setupEarlyYearsWorld();
-    await prisma.class.update({ where: { id: world.klass.id }, data: { gradeName: "Basic 1" } });
+    await prisma.class.update({ where: { id: world.klass.id }, data: { category: "BASIC" } });
 
     const res = await request(server)
       .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
       .set("Authorization", `Bearer ${world.teacherToken}`)
       .send({ entries: [{ studentId: world.student.id, traitId: world.literacy.id, value: 4 }] });
     expect(res.status).toBe(403);
+  });
+
+  it("goes by the class's category before its name", async () => {
+    const world = await setupEarlyYearsWorld();
+    const rate = () =>
+      request(server)
+        .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+        .set("Authorization", `Bearer ${world.teacherToken}`)
+        .send({ entries: [{ studentId: world.student.id, traitId: world.literacy.id, value: 4 }] });
+
+    // Named like Nursery, but categorised Basic: not Early Years.
+    await prisma.class.update({ where: { id: world.klass.id }, data: { category: "BASIC" } });
+    expect((await rate()).status).toBe(403);
+
+    // A name that says nothing, categorised Early Years: Early Years.
+    await prisma.class.update({
+      where: { id: world.klass.id },
+      data: { gradeName: "Reception", category: "EARLY_YEARS" },
+    });
+    expect((await rate()).status).toBe(200);
   });
 
   it("lists the class's checklist ratings with the sections the caller may rate", async () => {
