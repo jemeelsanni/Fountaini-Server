@@ -1,6 +1,5 @@
 import type { Programme } from "../../generated/prisma/index.js";
 import { prisma } from "../db/client.js";
-import { isEarlyYearsClass, subjectRatesSection } from "../modules/ratings/earlyYearsSections.js";
 import type { Principal } from "./types.js";
 
 /// Shared by resolveStudentAccessLevel's TEACHER branch and
@@ -476,17 +475,11 @@ export async function canReadClassResults(
 ///
 /// Per card, like canWriteClassTeacherComment: a regular class's Islamiyyah
 /// card is rated by its Islamiyyah subject teachers, not the form teacher.
-///
-/// One exception to "form teacher only": on an Early Years class's Western
-/// card, a subject teacher may rate the checklist section their subject
-/// matches (earlyYearsSectionsTaughtBy) — every trait in the batch must be
-/// in one of those sections, or the whole batch is refused.
 export async function canWriteClassRatings(
   principal: Principal,
   classId: string,
   termId: string,
   programme: Programme | undefined,
-  traitIds: string[],
 ): Promise<boolean> {
   if (principal.roles.has("ADMIN")) {
     return true;
@@ -498,82 +491,7 @@ export async function canWriteClassRatings(
   if (!term) {
     return false;
   }
-  if (await isInChargeOfCard(principal.staffId, classId, term.academicSessionId, programme)) {
-    return true;
-  }
-  if (programme === "MADRASSAH") {
-    return false;
-  }
-  const sections = await earlyYearsSectionsTaughtBy(principal.staffId, classId, term.academicSessionId);
-  if (sections.length === 0) {
-    return false;
-  }
-  const ids = [...new Set(traitIds)];
-  const traits = await prisma.trait.findMany({
-    where: { id: { in: ids }, academicSessionId: term.academicSessionId },
-    select: { category: true, section: true },
-  });
-  return (
-    traits.length === ids.length &&
-    traits.every((t) => t.category === "EARLY_YEARS" && t.section !== null && sections.includes(t.section))
-  );
-}
-
-/// Reading a class's Early Years checklist ratings for a term: whoever may
-/// rate any of it — the form teacher, or a subject teacher with a section
-/// of their own (they see the other sections too, read-only).
-export async function canReadClassEarlyYearsRatings(
-  principal: Principal,
-  classId: string,
-  termId: string,
-): Promise<boolean> {
-  if (principal.roles.has("ADMIN")) {
-    return true;
-  }
-  if (!principal.roles.has("TEACHER") || !principal.staffId) {
-    return false;
-  }
-  const term = await prisma.term.findUnique({ where: { id: termId }, select: { academicSessionId: true } });
-  if (!term) {
-    return false;
-  }
-  if (await isInChargeOfCard(principal.staffId, classId, term.academicSessionId, "ACADEMIC")) {
-    return true;
-  }
-  return (await earlyYearsSectionsTaughtBy(principal.staffId, classId, term.academicSessionId)).length > 0;
-}
-
-/// The Early Years checklist sections a subject teacher rates in a class
-/// this session: one per Western subject they teach there whose name
-/// matches a section (subjectRatesSection). Empty unless the class is a
-/// regular Early Years class.
-export async function earlyYearsSectionsTaughtBy(
-  staffId: string,
-  classId: string,
-  academicSessionId: string,
-): Promise<string[]> {
-  const klass = await prisma.class.findUnique({
-    where: { id: classId },
-    select: { programme: true, category: true },
-  });
-  if (!klass || !isEarlyYearsClass(klass)) {
-    return [];
-  }
-  const assignments = await prisma.classSubjectAssignment.findMany({
-    where: { teacherId: staffId, classId, academicSessionId, subject: { type: "ACADEMIC" } },
-    select: { subject: { select: { name: true } } },
-  });
-  if (assignments.length === 0) {
-    return [];
-  }
-  const sectionRows = await prisma.trait.findMany({
-    where: { academicSessionId, category: "EARLY_YEARS", section: { not: null } },
-    distinct: ["section"],
-    select: { section: true },
-  });
-  return sectionRows
-    .map((r) => r.section!)
-    .filter((section) => assignments.some((a) => subjectRatesSection(a.subject.name, section)));
+  return isInChargeOfCard(principal.staffId, classId, term.academicSessionId, programme);
 }
 
 /// Self-access only (plus ADMIN) — the Student-record analog of

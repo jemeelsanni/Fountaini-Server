@@ -212,7 +212,6 @@ export const BESPOKE_ROUTE_KEYS: readonly string[] = [
   "PATCH /api/notifications/:id/read",
   "GET /api/session-results/:studentId/:academicSessionId",
   "PUT /api/classes/:id/results/:termId/ratings",
-  "GET /api/classes/:id/results/:termId/early-years-ratings",
 ];
 
 let uniqueCounter = 0;
@@ -1004,21 +1003,6 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
         Promise.resolve({
           url: `/api/classes/${world.class.id}/results/${world.term.id}/ratings`,
           body: { entries: [{ studentId: world.targetStudent.id, traitId: world.traitId, value: 5 }] },
-          tokens: classTeacherCommentTokens,
-        }),
-    },
-    // canReadClassEarlyYearsRatings: the form teacher, or a subject teacher
-    // whose subject matches a checklist section of an EARLY YEARS class. The
-    // world's class isn't Early Years, so its subject teacher is still
-    // denied — same cases as the class-teacher comment. The Early Years
-    // allow path is covered in ratings.test.ts.
-    {
-      name: "GET /api/classes/:id/results/:termId/early-years-ratings",
-      method: "get",
-      cases: CLASS_TEACHER_COMMENT_CASES,
-      setup: () =>
-        Promise.resolve({
-          url: `/api/classes/${world.class.id}/results/${world.term.id}/early-years-ratings`,
           tokens: classTeacherCommentTokens,
         }),
     },

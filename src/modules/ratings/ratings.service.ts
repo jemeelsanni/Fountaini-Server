@@ -1,7 +1,6 @@
 import { Prisma, type Programme } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
-import { earlyYearsSectionsTaughtBy, isFormTeacherOfClass } from "../../authorization/scopeResolvers.js";
 import {
   type BulkUpsertRatingsBody,
   type CreateTraitBody,
@@ -213,52 +212,4 @@ export async function bulkUpsertRatings(
       include: { trait: true },
     });
   });
-}
-
-/// A class's Early Years checklist ratings for a term (its Western card),
-/// for its actively-enrolled students, plus which sections the caller may
-/// rate: every section for an admin or the form teacher, else the sections
-/// their subjects match (earlyYearsSectionsTaughtBy). Backs the subject
-/// teacher's star-rating sheet, which can't read the class's results.
-export async function listEarlyYearsRatings(
-  classId: string,
-  termId: string,
-  caller: { isAdmin: boolean; staffId: string | null },
-) {
-  const term = await prisma.term.findUnique({ where: { id: termId } });
-  if (!term) {
-    throw AppError.notFound("Term not found");
-  }
-  const klass = await prisma.class.findUnique({ where: { id: classId }, select: { id: true } });
-  if (!klass) {
-    throw AppError.notFound("Class not found");
-  }
-
-  const ratesAll =
-    caller.isAdmin ||
-    (caller.staffId !== null && (await isFormTeacherOfClass(caller.staffId, classId, term.academicSessionId)));
-  const sectionRows = await prisma.trait.findMany({
-    where: { academicSessionId: term.academicSessionId, category: "EARLY_YEARS", section: { not: null } },
-    distinct: ["section"],
-    select: { section: true },
-  });
-  const ratableSections = ratesAll
-    ? sectionRows.map((r) => r.section!)
-    : await earlyYearsSectionsTaughtBy(caller.staffId!, classId, term.academicSessionId);
-
-  const enrollments = await prisma.enrollment.findMany({
-    where: { classId, academicSessionId: term.academicSessionId, status: "ACTIVE" },
-    select: { studentId: true },
-  });
-  const ratings = await prisma.rating.findMany({
-    where: {
-      termId,
-      programme: "ACADEMIC",
-      studentId: { in: enrollments.map((e) => e.studentId) },
-      trait: { category: "EARLY_YEARS" },
-    },
-    include: { trait: true },
-    orderBy: { trait: { order: "asc" } },
-  });
-  return { ratableSections, ratings };
 }

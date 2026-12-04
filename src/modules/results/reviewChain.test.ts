@@ -353,6 +353,59 @@ describe("head of school's comment bank", () => {
     expect(await publish()).toBe("Keep working hard.");
   });
 
+  it("decides the star-based comment by category, not the class name", async () => {
+    const w = await setupWorld();
+    await seedBank(w.adminToken);
+    const session = await prisma.term.findUniqueOrThrow({ where: { id: w.term.id } });
+    const rateStars = async (values: number[]) => {
+      await prisma.rating.deleteMany();
+      await prisma.trait.deleteMany();
+      const traits = await Promise.all(
+        values.map((_, i) =>
+          prisma.trait.create({
+            data: {
+              academicSessionId: session.academicSessionId,
+              category: "EARLY_YEARS",
+              section: "Literacy",
+              name: `Item ${i}`,
+              order: i,
+            },
+          }),
+        ),
+      );
+      const res = await request(server)
+        .put(`/api/classes/${w.klass.id}/results/${w.term.id}/ratings`)
+        .set(auth(w.formToken))
+        .send({ entries: traits.map((t, i) => ({ studentId: w.student.id, traitId: t.id, value: values[i] })) });
+      expect(res.status).toBe(200);
+    };
+    const publish = async () => {
+      const { id } = await w.card();
+      await request(server).post(`/api/results/${id}/submit`).set(auth(w.formToken)).expect(200);
+      const res = await request(server).post(`/api/results/${id}/finalize`).set(auth(w.adminToken));
+      expect(res.status).toBe(200);
+      return res.body.principalComment as string | null;
+    };
+
+    await request(server)
+      .post("/api/results/compute")
+      .set(auth(w.adminToken))
+      .send({ classId: w.klass.id, termId: w.term.id })
+      .expect(200);
+
+    // Named like Nursery, but categorised Basic: the name is ignored, so the
+    // star ratings don't feed the comment bank — no star-based comment.
+    await prisma.class.update({ where: { id: w.klass.id }, data: { gradeName: "Nursery 1", category: "BASIC" } });
+    await rateStars([4, 4, 3, 4]);
+    expect(await publish()).toBeNull();
+
+    // A name that says nothing, categorised Early Years: it gets the comment.
+    await prisma.result.updateMany({ data: { status: "DRAFT", principalComment: null } });
+    await prisma.class.update({ where: { id: w.klass.id }, data: { gradeName: "Reception", category: "EARLY_YEARS" } });
+    await rateStars([4, 4, 3, 4]); // 3.75 of 4 stars = 93.75%
+    expect(await publish()).toBe("Excellent work.");
+  });
+
   it("manages the bank (admin only) and rejects an inverted range", async () => {
     const { token: adminToken } = await createAdmin("bank-admin@test.local");
     const { token: teacherToken } = await createTeacher("bank-teacher@test.local");

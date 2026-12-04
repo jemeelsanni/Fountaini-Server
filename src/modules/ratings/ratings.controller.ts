@@ -35,19 +35,6 @@ export async function listRatingScale(_req: Request, res: Response): Promise<voi
   res.status(200).json(await service.listRatingScale());
 }
 
-export async function listEarlyYearsRatings(req: Request, res: Response): Promise<void> {
-  if (!req.principal) {
-    throw AppError.unauthorized();
-  }
-  const { id, termId } = req.params as unknown as ClassTermParams;
-  res.status(200).json(
-    await service.listEarlyYearsRatings(id, termId, {
-      isAdmin: req.principal.roles.has("ADMIN"),
-      staffId: req.principal.staffId,
-    }),
-  );
-}
-
 export async function bulkUpsertRatings(req: Request, res: Response): Promise<void> {
   if (!req.principal) {
     throw AppError.unauthorized();

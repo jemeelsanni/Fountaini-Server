@@ -15,6 +15,10 @@ export const subjectTemplateInputSchema = z.object({
     .trim()
     .nullish()
     .transform((value) => value || null),
+  /// Which classes the template is for. Shared by POST and PATCH; PATCH
+  /// takes the full body, so an omitted category clears it to null — just
+  /// like a Weekday Islamiyyah template, which has none.
+  category: z.enum(["EARLY_YEARS", "BASIC", "SECONDARY"]).nullable().default(null),
   subjects: z.array(
     z.object({
       subjectId: z.string().min(1),

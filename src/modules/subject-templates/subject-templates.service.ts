@@ -67,6 +67,7 @@ export async function createSubjectTemplate(input: SubjectTemplateInput) {
         data: {
           name: input.name,
           description: input.description,
+          category: input.category,
           subjects: { create: subjectRows(input.subjects) },
         },
         include: templateInclude,
@@ -96,6 +97,7 @@ export async function updateSubjectTemplate(id: string, input: SubjectTemplateIn
         data: {
           name: input.name,
           description: input.description,
+          category: input.category,
           subjects: { create: subjectRows(input.subjects) },
         },
         include: templateInclude,
