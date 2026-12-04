@@ -442,6 +442,10 @@ export const SubjectTemplateSchema = z
     id: id(),
     name: z.string(),
     description: z.string().nullable(),
+    category: z
+      .enum(["EARLY_YEARS", "BASIC", "SECONDARY"])
+      .nullable()
+      .openapi({ description: "Which classes the template is for; null for a Weekday Islamiyyah template." }),
     subjects: z.array(SubjectTemplateSubjectSchema).openapi({ description: "Sorted by template order" }),
     createdAt: isoDateTime(),
     updatedAt: isoDateTime(),

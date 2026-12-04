@@ -496,6 +496,10 @@ model SubjectTemplate {
   id          String   @id @default(cuid())
   name        String
   description String?
+  /// Which classes this template is for (an academic class's page suggests
+  /// the template matching its category); see ClassCategory. Null for a
+  /// Weekday Islamiyyah template, just like those groups have no category.
+  category    ClassCategory?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

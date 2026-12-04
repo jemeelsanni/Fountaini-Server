@@ -39,6 +39,7 @@ interface TemplateBody {
   id: string;
   name: string;
   description: string | null;
+  category: "EARLY_YEARS" | "BASIC" | "SECONDARY" | null;
   subjects: { subjectId: string; optional: boolean; subject: { id: string; name: string } }[];
 }
 
@@ -244,6 +245,44 @@ describe("subject templates", () => {
       expect(list.status).toBe(403);
       expect(create.status).toBe(403);
     }
+  });
+
+  it("stores a template's category and returns it", async () => {
+    const { token, maths } = await setup();
+
+    const res = await post(token, { name: "Early Years", category: "EARLY_YEARS", subjects: [{ subjectId: maths.id }] });
+
+    expect(res.status).toBe(201);
+    expect((res.body as TemplateBody).category).toBe("EARLY_YEARS");
+    expect((await request(server).get("/api/subject-templates").set("Authorization", `Bearer ${token}`)).body[0].category).toBe(
+      "EARLY_YEARS",
+    );
+  });
+
+  it("defaults a category-less template to null, and PATCH without a category clears it", async () => {
+    const { token } = await setup();
+
+    const created = await post(token, { name: "Weekday Islamiyyah", subjects: [] });
+    expect((created.body as TemplateBody).category).toBeNull();
+
+    const withCategory = await post(token, { name: "Basic", category: "BASIC", subjects: [] });
+    expect((withCategory.body as TemplateBody).category).toBe("BASIC");
+
+    // PATCH takes the full body; an omitted category means null.
+    const patched = await request(server)
+      .patch(`/api/subject-templates/${(withCategory.body as TemplateBody).id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "Basic", subjects: [] });
+    expect(patched.status).toBe(200);
+    expect((patched.body as TemplateBody).category).toBeNull();
+  });
+
+  it("rejects an invalid category with a 400", async () => {
+    const { token } = await setup();
+
+    const res = await post(token, { name: "Primary", category: "PRIMARY", subjects: [] });
+
+    expect(res.status).toBe(400);
   });
 
   it("still lets POST /api/subjects create a MADRASSAH subject sharing an academic subject's name", async () => {

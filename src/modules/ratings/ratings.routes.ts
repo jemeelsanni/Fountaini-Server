@@ -1,12 +1,11 @@
 import { Router } from "express";
 import { requireAuth, requireRole, requireScope } from "../../authorization/middleware.js";
-import { canReadClassEarlyYearsRatings, canWriteClassRatings } from "../../authorization/scopeResolvers.js";
+import { canWriteClassRatings } from "../../authorization/scopeResolvers.js";
 import { ALL_ROLES } from "../../authorization/types.js";
 import { auditMutation } from "../../http/middleware/auditMutation.js";
 import { validate } from "../../http/middleware/validate.js";
 import * as controller from "./ratings.controller.js";
 import {
-  type BulkUpsertRatingsBody,
   bulkUpsertRatingsSchema,
   type CardQuery,
   cardQuerySchema,
@@ -59,26 +58,8 @@ ratingsRouter.put(
   validate({ params: classTermParamsSchema, query: cardQuerySchema, body: bulkUpsertRatingsSchema }),
   requireScope((principal, req) => {
     const { id, termId } = req.params as unknown as ClassTermParams;
-    return canWriteClassRatings(
-      principal,
-      id,
-      termId,
-      (req.validatedQuery as CardQuery).programme,
-      (req.body as BulkUpsertRatingsBody).entries.map((e) => e.traitId),
-    );
+    return canWriteClassRatings(principal, id, termId, (req.validatedQuery as CardQuery).programme);
   }),
   auditMutation("Rating", "RATINGS_WRITTEN"),
   controller.bulkUpsertRatings,
-);
-// The Early Years checklist as a subject teacher rates their section of it
-// — they can't read the class's results, so the ratings come from here.
-ratingsRouter.get(
-  "/classes/:id/results/:termId/early-years-ratings",
-  requireRole("ADMIN", "TEACHER"),
-  validate({ params: classTermParamsSchema }),
-  requireScope((principal, req) => {
-    const { id, termId } = req.params as unknown as ClassTermParams;
-    return canReadClassEarlyYearsRatings(principal, id, termId);
-  }),
-  controller.listEarlyYearsRatings,
 );
