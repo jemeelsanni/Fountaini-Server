@@ -105,6 +105,17 @@ const admissionsService = await import("../src/modules/admissions/admissions.ser
 const notificationsService = await import("../src/modules/notifications/notifications.service.js");
 const auditService = await import("../src/modules/audit/audit.service.js");
 const identifiersService = await import("../src/modules/identifiers/identifiers.service.js");
+const { earlyYearsTraitRows } = await import("./earlyYearsChecklist.js");
+
+/// The Early Years checklist for one session. Kept out of the traits the
+/// demo rates (JSS1A/Basic 6/Madrasa use 1-5 values, and EARLY_YEARS caps
+/// at 4) — only created, so the Creche report has its items to show.
+async function seedEarlyYearsChecklist(academicSessionId: string) {
+  for (const { section, name, order } of earlyYearsTraitRows()) {
+    const trait = await ratings.createTrait(academicSessionId, { category: "EARLY_YEARS", name, section, order });
+    manifest.traitIds.push(trait.id);
+  }
+}
 
 const DEMO_PASSWORD = "Demo@2026!";
 const EMAIL_DOMAIN = "example.com"; // IANA-reserved, undeliverable — second safeguard alongside the console provider.
@@ -243,9 +254,9 @@ async function seedAcademicStructure() {
   await academicStructure.setCurrentTerm(term1.id);
   manifest.termIds.push(term1.id, term2.id, term3.id);
 
-  const jss1a = await academicStructure.createClass({ gradeName: "JSS1", arm: "A", order: 1 });
-  const jss1b = await academicStructure.createClass({ gradeName: "JSS1", arm: "B", order: 2 });
-  const jss2a = await academicStructure.createClass({ gradeName: "JSS2", arm: "A", order: 1 });
+  const jss1a = await academicStructure.createClass({ gradeName: "JSS1", arm: "A", order: 1, programme: "ACADEMIC" });
+  const jss1b = await academicStructure.createClass({ gradeName: "JSS1", arm: "B", order: 2, programme: "ACADEMIC" });
+  const jss2a = await academicStructure.createClass({ gradeName: "JSS2", arm: "A", order: 1, programme: "ACADEMIC" });
   manifest.classIds.push(jss1a.id, jss1b.id, jss2a.id);
 
   const mathematics = await academicStructure.createSubject({ name: "Mathematics", code: "MTH", type: "ACADEMIC" });
@@ -273,7 +284,17 @@ async function seedAcademicStructure() {
     await grading.createGradeBand(gradingScale.id, band);
   }
 
-  const affectiveTraits = ["Punctuality", "Neatness", "Politeness", "Attentiveness in Class"];
+  // The school's report-sheet list and order — same as prisma/seedTraits.ts.
+  const affectiveTraits = [
+    "Attentiveness",
+    "Attitude to work",
+    "Punctuality",
+    "Neatness",
+    "Politeness",
+    "Cooperation with others",
+    "Health",
+    "Speaking and writing",
+  ];
   const psychomotorTraits = ["Handwriting", "Games and Sports", "Drawing and Painting", "Verbal Fluency"];
   const traits: Record<string, Awaited<ReturnType<typeof ratings.createTrait>>> = {};
   for (const [index, name] of affectiveTraits.entries()) {
@@ -286,6 +307,8 @@ async function seedAcademicStructure() {
     traits[name] = trait;
     manifest.traitIds.push(trait.id);
   }
+
+  await seedEarlyYearsChecklist(session.id);
 
   const timeSlotDefs = [
     { name: "Period 1", startTime: "08:00", endTime: "08:40" },
@@ -302,7 +325,7 @@ async function seedAcademicStructure() {
     manifest.timeSlotIds.push(created.id);
   }
 
-  console.log(`Academic structure: session ${session.name}, 3 terms, 3 classes, 5 subjects, grading scale, 8 traits, 6 time slots.`);
+  console.log(`Academic structure: session ${session.name}, 3 terms, 3 classes, 5 subjects, grading scale, 12 traits, 6 time slots.`);
 
   return {
     session,
@@ -319,6 +342,7 @@ async function seedAcademicStructure() {
     quran,
     gradingScale,
     traits,
+    affectiveTraitNames: affectiveTraits,
     timeSlots,
   };
 }
@@ -340,11 +364,11 @@ async function seedStaff() {
   const bursar = await staff("BURSAR", "Maryam", "Abubakar", "Finance");
   const formTeacherJss1a = await staff("TEACHER", "Ibrahim", "Suleiman", "Academics");
   const subjectTeacherJss1a = await staff("TEACHER", "Hadiza", "Lawal", "Academics");
-  const madrassahTeacher = await staff("TEACHER", "Salihu", "Mohammed", "Madrassah");
+  const madrassahTeacher = await staff("TEACHER", "Salihu", "Mohammed", "Islamiyyah");
   const teacherParent = await staff("TEACHER", "Zainab", "Ahmad", "Academics");
   const mustChangeTeacher = await staff("TEACHER", "Nasiru", "Danladi", "Academics");
 
-  console.log("Staff: 1 admin, 1 bursar, 5 teachers (form teacher, subject teacher, Madrassah, teacher-parent, forced-change).");
+  console.log("Staff: 1 admin, 1 bursar, 5 teachers (form teacher, subject teacher, Islamiyyah, teacher-parent, forced-change).");
 
   return { admin, bursar, formTeacherJss1a, subjectTeacherJss1a, madrassahTeacher, teacherParent, mustChangeTeacher };
 }
@@ -382,7 +406,10 @@ async function createParentAndLink(
   return parent;
 }
 
-async function seedStudentsAndParents(structure: Awaited<ReturnType<typeof seedAcademicStructure>>) {
+async function seedStudentsAndParents(
+  structure: Awaited<ReturnType<typeof seedAcademicStructure>>,
+  actorUserId: string,
+) {
   // --- JSS1A: 8 students, ranks 1-8 with a tie at 3rd (both students 3 and 4
   // get the identical per-subject score, so the tie is robust regardless of
   // whether Result.totalScore is a sum or an average of the 4 subjects). ---
@@ -399,7 +426,7 @@ async function seedStudentsAndParents(structure: Awaited<ReturnType<typeof seedA
   const jss1a: Record<string, Awaited<ReturnType<typeof createStudentBare>>> = {};
   for (const plan of jss1aPlans) {
     jss1a[plan.key] = await createStudentBare(plan.firstName, plan.lastName);
-    await studentsService.createEnrollment(jss1a[plan.key]!.id, { classId: plan.classId, academicSessionId: structure.session.id });
+    await studentsService.createEnrollment(jss1a[plan.key]!.id, { classId: plan.classId, academicSessionId: structure.session.id }, actorUserId);
   }
 
   // --- JSS1B: 4 students, scores entered but never submitted. ---
@@ -412,7 +439,7 @@ async function seedStudentsAndParents(structure: Awaited<ReturnType<typeof seedA
   const jss1b: Record<string, Awaited<ReturnType<typeof createStudentBare>>> = {};
   for (const plan of jss1bPlans) {
     jss1b[plan.key] = await createStudentBare(plan.firstName, plan.lastName);
-    await studentsService.createEnrollment(jss1b[plan.key]!.id, { classId: plan.classId, academicSessionId: structure.session.id });
+    await studentsService.createEnrollment(jss1b[plan.key]!.id, { classId: plan.classId, academicSessionId: structure.session.id }, actorUserId);
   }
 
   // --- Parents ---
@@ -697,6 +724,367 @@ async function seedScoresAttendanceAndResults(
 }
 
 // ---------------------------------------------------------------------------
+// 6b. Weekday Madrasa — a separate Islamiyyah report card
+// ---------------------------------------------------------------------------
+// Zainab Lawal (7th in JSS1A) also attends the Weekday Madrasa, so she has
+// two finalized first-term cards: academic and Islamiyyah (programme
+// MADRASSAH), computed, ranked, rated and commented on independently. Two
+// JSS1A classmates join her so the Islamiyyah position and class
+// highest/average/lowest have peers to compare against — she comes 1st here.
+async function seedIslamiyyah(
+  structure: Awaited<ReturnType<typeof seedAcademicStructure>>,
+  staff: Awaited<ReturnType<typeof seedStaff>>,
+  students: Awaited<ReturnType<typeof seedStudentsAndParents>>,
+) {
+  const actorUserId = staff.admin.userId;
+  const sessionId = structure.session.id;
+  const termId = structure.term1.id;
+
+  const madrasa = await academicStructure.createClass({
+    gradeName: "Weekday Islamiyyah",
+    arm: "Level 1",
+    order: 100,
+    programme: "MADRASSAH",
+  });
+  manifest.classIds.push(madrasa.id);
+
+  // Same order as the Islamiyyah report sheet. Qur'an Memorisation already
+  // exists (seedAcademicStructure); the rest get ISL-… codes, as the admin
+  // frontend gives Madrasa subjects.
+  const subjects = [structure.quran];
+  for (const [name, code] of [
+    ["Arabiyyah", "ISL-ARB"],
+    ["Hadith", "ISL-HAD"],
+    ["Fiqh", "ISL-FIQ"],
+    ["Tawheed", "ISL-TAW"],
+    ["Muhaadathah", "ISL-MUH"],
+    ["Seerah", "ISL-SIR"],
+    ["Tajweed", "ISL-TAJ"],
+  ] as const) {
+    const subject = await academicStructure.createSubject({ name, code, type: "MADRASSAH" });
+    manifest.subjectIds.push(subject.id);
+    subjects.push(subject);
+  }
+
+  const formTeacher = await academicStructure.createClassFormTeacher({
+    classId: madrasa.id,
+    teacherId: staff.madrassahTeacher.id,
+    academicSessionId: sessionId,
+  });
+  manifest.classFormTeacherIds.push(formTeacher.id);
+  const assignments = [];
+  for (const subject of subjects) {
+    const assignment = await academicStructure.createClassSubjectAssignment({
+      classId: madrasa.id,
+      subjectId: subject.id,
+      teacherId: staff.madrassahTeacher.id,
+      academicSessionId: sessionId,
+    });
+    manifest.classSubjectAssignmentIds.push(assignment.id);
+    assignments.push(assignment);
+  }
+
+  // Per-subject marks out of 20/20/60, in the subject order above.
+  const plans: Array<{ key: string; marks: Array<[number, number, number]> }> = [
+    {
+      key: "zainabL",
+      marks: [[19, 18, 55], [17, 18, 50], [18, 17, 52], [16, 17, 49], [18, 19, 53], [17, 16, 48], [19, 18, 54], [18, 18, 51]],
+    },
+    {
+      key: "aisha",
+      marks: [[15, 14, 44], [16, 15, 47], [14, 15, 42], [15, 13, 45], [16, 16, 46], [14, 14, 40], [15, 16, 43], [14, 15, 41]],
+    },
+    {
+      key: "musa",
+      marks: [[12, 11, 35], [11, 12, 33], [13, 12, 38], [10, 11, 30], [12, 13, 36], [11, 10, 32], [13, 12, 37], [12, 11, 34]],
+    },
+  ];
+  for (const plan of plans) {
+    await studentsService.createEnrollment(students.jss1a[plan.key]!.id, { classId: madrasa.id, academicSessionId: sessionId }, actorUserId);
+  }
+
+  const components = await prisma.assessmentComponent.findMany({ where: { academicSessionId: sessionId }, orderBy: { order: "asc" } });
+  for (const [subjectIndex, assignment] of assignments.entries()) {
+    const entries = plans.flatMap((plan) =>
+      components.map((component, componentIndex) => ({
+        studentId: students.jss1a[plan.key]!.id,
+        assessmentComponentId: component.id,
+        rawScore: plan.marks[subjectIndex]![componentIndex]!,
+      })),
+    );
+    await scoresService.bulkUpsertScores(assignment.id, actorUserId, { termId, entries });
+    await scoresService.submitScores(assignment.id, actorUserId, termId);
+  }
+
+  // Two Madrasa days — counted on the Islamiyyah card only, never added to
+  // the JSS1A card's school days. QR codes were rotated in section 6.
+  for (const date of [new Date("2026-09-14"), new Date("2026-09-15")]) {
+    const session = await attendanceService.openSession(actorUserId, {
+      classId: madrasa.id,
+      academicSessionId: sessionId,
+      termId,
+      date,
+    });
+    manifest.attendanceSessionIds.push(session.id);
+    for (const plan of plans) {
+      const qr = await attendanceService.getActiveQrCode(students.jss1a[plan.key]!.id);
+      await attendanceService.scan(session.id, actorUserId, { code: qr!.code, late: false });
+    }
+    await attendanceService.closeSession(session.id, actorUserId);
+  }
+
+  await resultsService.computeResultsForClass({ classId: madrasa.id, termId });
+
+  // The Madrasa form teacher's own ratings, separate from JSS1A's.
+  const traitIds = Object.values(structure.traits).map((t) => t.id);
+  await ratings.bulkUpsertRatings(madrasa.id, termId, actorUserId, {
+    entries: plans.flatMap((plan, studentIndex) =>
+      traitIds.map((traitId, traitIndex) => ({
+        studentId: students.jss1a[plan.key]!.id,
+        traitId,
+        value: 5 - ((studentIndex + traitIndex) % 3),
+      })),
+    ),
+  });
+
+  const comments: Record<string, { teacher: string; head: string }> = {
+    zainabL: {
+      teacher: "Zainab memorises with care and recites beautifully. Her Tajweed is excellent — ma sha Allah.",
+      head: "An excellent Islamiyyah result. Barakallahu feeki, Zainab.",
+    },
+    aisha: {
+      teacher: "Aisha is attentive in class; more daily revision of her Hifz will strengthen her recitation.",
+      head: "A very good result. Keep revising consistently.",
+    },
+    musa: {
+      teacher: "Musa needs more practice in Fiqh and Tawheed and regular revision at home.",
+      head: "A fair result. More effort and revision are required next term.",
+    },
+  };
+  const madrasaResults = await prisma.result.findMany({
+    where: { termId, programme: "MADRASSAH", studentId: { in: plans.map((p) => students.jss1a[p.key]!.id) } },
+  });
+  const resultByStudentId = new Map(madrasaResults.map((r) => [r.studentId, r]));
+  for (const plan of plans) {
+    const result = resultByStudentId.get(students.jss1a[plan.key]!.id)!;
+    await resultsService.writeClassTeacherComment(result.id, comments[plan.key]!.teacher);
+    await resultsService.writePrincipalComment(result.id, comments[plan.key]!.head);
+  }
+  // The class-wide ranking fires automatically once the last one finalizes.
+  for (const result of madrasaResults) {
+    await resultsService.finalizeResult(result.id, actorUserId);
+  }
+
+  console.log(
+    "Islamiyyah: Weekday Islamiyyah Level 1 with 8 subjects; Zainab Lawal, Aisha Abdullahi and Musa Aliyu " +
+      "scored, rated, commented and finalized on a separate MADRASSAH card (Zainab 1st).",
+  );
+
+  return { madrasa, subjects };
+}
+
+// ---------------------------------------------------------------------------
+// 6c. A past session (2024/2025) — three finalized terms, both cards
+// ---------------------------------------------------------------------------
+// Zainab Lawal's previous year, so report sheets have earlier terms to show
+// in their 1st/2nd/3rd term and cumulative columns: Basic 6 (academic) and
+// Weekday Madrasa Level 1 (Islamiyyah), each with every term finalized and a
+// session rollup. Aisha and Musa are her classmates on both cards again, so
+// positions and class highest/average/lowest mean something. No fee
+// obligations exist for this session, so none of it is withheld from
+// parents — unlike 2026/2027.
+async function seedPastSession(
+  structure: Awaited<ReturnType<typeof seedAcademicStructure>>,
+  staff: Awaited<ReturnType<typeof seedStaff>>,
+  students: Awaited<ReturnType<typeof seedStudentsAndParents>>,
+  islamiyyah: Awaited<ReturnType<typeof seedIslamiyyah>>,
+) {
+  const actorUserId = staff.admin.userId;
+
+  // Never made current — 2026/2027 stays the live session.
+  const session = await academicStructure.createAcademicSession({
+    name: "2024/2025",
+    startDate: new Date("2024-09-09"),
+    endDate: new Date("2025-07-25"),
+  });
+  manifest.academicSessionIds.push(session.id);
+  const termDates: Array<[string, string, string]> = [
+    ["First Term", "2024-09-09", "2024-12-13"],
+    ["Second Term", "2025-01-06", "2025-04-04"],
+    ["Third Term", "2025-04-28", "2025-07-25"],
+  ];
+  const terms = [];
+  for (const [index, [name, start, end]] of termDates.entries()) {
+    const term = await academicStructure.createTerm(session.id, {
+      name,
+      order: index + 1,
+      startDate: new Date(start),
+      endDate: new Date(end),
+    });
+    manifest.termIds.push(term.id);
+    terms.push(term);
+  }
+
+  // Grading config is per session — same 20/20/60 split, bands and traits.
+  const components: Array<Awaited<ReturnType<typeof grading.createAssessmentComponent>>> = [];
+  for (const [index, [code, name, type, maxScore]] of (
+    [
+      ["CA1", "First Continuous Assessment", "CA", 20],
+      ["CA2", "Second Continuous Assessment", "CA", 20],
+      ["EXAM", "Examination", "EXAM", 60],
+    ] as const
+  ).entries()) {
+    const component = await grading.createAssessmentComponent(session.id, { code, name, type, maxScore, order: index + 1 });
+    manifest.assessmentComponentIds.push(component.id);
+    components.push(component);
+  }
+  const gradingScale = await grading.createGradingScale(session.id, { sessionAverageMethod: "SESSION_AVERAGE" });
+  manifest.gradingScaleIds.push(gradingScale.id);
+  for (const band of [
+    { grade: "A", minScore: 70, maxScore: 100, remark: "Excellent", gradePoint: 4 },
+    { grade: "B", minScore: 60, maxScore: 69.99, remark: "Very Good", gradePoint: 3 },
+    { grade: "C", minScore: 50, maxScore: 59.99, remark: "Good", gradePoint: 2 },
+    { grade: "D", minScore: 40, maxScore: 49.99, remark: "Pass", gradePoint: 1 },
+    { grade: "F", minScore: 0, maxScore: 39.99, remark: "Fail", gradePoint: 0 },
+  ]) {
+    await grading.createGradeBand(gradingScale.id, band);
+  }
+  const affectiveTraitNames = structure.affectiveTraitNames;
+  const traitIds: string[] = [];
+  for (const [category, names] of [
+    ["AFFECTIVE", affectiveTraitNames],
+    ["PSYCHOMOTOR", ["Handwriting", "Games and Sports", "Drawing and Painting", "Verbal Fluency"]],
+  ] as const) {
+    for (const [index, name] of names.entries()) {
+      const trait = await ratings.createTrait(session.id, { category, name, order: index + 1 });
+      manifest.traitIds.push(trait.id);
+      traitIds.push(trait.id);
+    }
+  }
+
+  await seedEarlyYearsChecklist(session.id);
+
+  const basic6 = await academicStructure.createClass({ gradeName: "Basic 6", order: 0, programme: "ACADEMIC" });
+  manifest.classIds.push(basic6.id);
+
+  const studentKeys = ["zainabL", "aisha", "musa"] as const;
+  const cards = [
+    {
+      klass: basic6,
+      formTeacherId: staff.formTeacherJss1a.id,
+      subjects: [structure.mathematics, structure.english, structure.basicScience, structure.islamicStudies],
+      // Base percentage per student; each term and subject nudges it a little.
+      base: { zainabL: 64, aisha: 82, musa: 58 },
+      comment: "steady work across all subjects this term",
+    },
+    {
+      klass: islamiyyah.madrasa,
+      formTeacherId: staff.madrassahTeacher.id,
+      subjects: islamiyyah.subjects,
+      base: { zainabL: 84, aisha: 70, musa: 55 },
+      comment: "good progress in Hifz and Islamic studies this term",
+    },
+  ];
+
+  for (const card of cards) {
+    const formTeacher = await academicStructure.createClassFormTeacher({
+      classId: card.klass.id,
+      teacherId: card.formTeacherId,
+      academicSessionId: session.id,
+    });
+    manifest.classFormTeacherIds.push(formTeacher.id);
+    const assignments = [];
+    for (const subject of card.subjects) {
+      const assignment = await academicStructure.createClassSubjectAssignment({
+        classId: card.klass.id,
+        subjectId: subject.id,
+        teacherId: card.formTeacherId,
+        academicSessionId: session.id,
+      });
+      manifest.classSubjectAssignmentIds.push(assignment.id);
+      assignments.push(assignment);
+    }
+    for (const key of studentKeys) {
+      await studentsService.createEnrollment(students.jss1a[key]!.id, { classId: card.klass.id, academicSessionId: session.id }, actorUserId);
+    }
+
+    for (const [termIndex, term] of terms.entries()) {
+      for (const [subjectIndex, assignment] of assignments.entries()) {
+        const entries = studentKeys.flatMap((key) => {
+          // Deterministic spread: within ±6 of the student's base, never above 100.
+          const percent = Math.min(98, card.base[key] + ((termIndex * 3 + subjectIndex * 5) % 13) - 6);
+          const marks = [Math.round(percent * 0.2), Math.round(percent * 0.2), Math.round(percent * 0.6)];
+          return components.map((component, i) => ({
+            studentId: students.jss1a[key]!.id,
+            assessmentComponentId: component.id,
+            rawScore: marks[i]!,
+          }));
+        });
+        await scoresService.bulkUpsertScores(assignment.id, actorUserId, { termId: term.id, entries });
+        await scoresService.submitScores(assignment.id, actorUserId, term.id);
+      }
+
+      // Two school days a term, everyone present except Musa on the second.
+      for (const [dayIndex, day] of [0, 1].entries()) {
+        const date = new Date(term.startDate);
+        date.setDate(date.getDate() + 7 + day);
+        const attendance = await attendanceService.openSession(actorUserId, {
+          classId: card.klass.id,
+          academicSessionId: session.id,
+          termId: term.id,
+          date,
+        });
+        manifest.attendanceSessionIds.push(attendance.id);
+        for (const key of studentKeys) {
+          if (dayIndex === 1 && key === "musa") {
+            continue;
+          }
+          const qr = await attendanceService.getActiveQrCode(students.jss1a[key]!.id);
+          await attendanceService.scan(attendance.id, actorUserId, { code: qr!.code, late: false });
+        }
+        await attendanceService.closeSession(attendance.id, actorUserId);
+      }
+
+      await resultsService.computeResultsForClass({ classId: card.klass.id, termId: term.id });
+      await ratings.bulkUpsertRatings(card.klass.id, term.id, actorUserId, {
+        entries: studentKeys.flatMap((key, studentIndex) =>
+          traitIds.map((traitId, traitIndex) => ({
+            studentId: students.jss1a[key]!.id,
+            traitId,
+            value: 5 - ((studentIndex + traitIndex + termIndex) % 3),
+          })),
+        ),
+      });
+      const termResults = await prisma.result.findMany({
+        where: {
+          termId: term.id,
+          programme: card.klass.programme,
+          studentId: { in: studentKeys.map((key) => students.jss1a[key]!.id) },
+        },
+        include: { student: { select: { firstName: true } } },
+      });
+      for (const result of termResults) {
+        await resultsService.writeClassTeacherComment(result.id, `${result.student.firstName} showed ${card.comment}.`);
+        await resultsService.writePrincipalComment(result.id, `${term.name} result noted. Keep it up, ${result.student.firstName}.`);
+      }
+      for (const result of termResults) {
+        await resultsService.finalizeResult(result.id, actorUserId);
+      }
+    }
+
+    await resultsService.computeSessionResultsForClass(
+      { classId: card.klass.id, academicSessionId: session.id },
+      actorUserId,
+    );
+  }
+
+  console.log(
+    "Past session 2024/2025: Zainab Lawal, Aisha Abdullahi and Musa Aliyu in Basic 6 and Weekday Islamiyyah — " +
+      "all three terms finalized on both cards, plus session results.",
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 7. Fees — every withholding case
 // ---------------------------------------------------------------------------
 async function seedFees(
@@ -725,6 +1113,8 @@ async function seedFees(
     academicSessionId: structure.session.id,
     termId: structure.term1.id,
     amountKobo: TUITION_KOBO,
+    programme: "ACADEMIC",
+    audience: "ALL",
   });
   const jss1bTuition = await feesService.createFeeStructure({
     name: "First Term Tuition — JSS1B",
@@ -733,6 +1123,8 @@ async function seedFees(
     academicSessionId: structure.session.id,
     termId: structure.term1.id,
     amountKobo: TUITION_KOBO,
+    programme: "ACADEMIC",
+    audience: "ALL",
   });
   const developmentLevy = await feesService.createFeeStructure({
     name: "Development Levy",
@@ -741,6 +1133,8 @@ async function seedFees(
     academicSessionId: structure.session.id,
     // termId omitted — session-wide, so it withholds every term.
     amountKobo: 1_500_000, // ₦15,000
+    programme: "ACADEMIC",
+    audience: "ALL",
   });
   manifest.feeStructureIds.push(jss1aTuition.id, jss1bTuition.id, developmentLevy.id);
 
@@ -853,7 +1247,7 @@ async function seedMadrassah(
     tajweedNotes: "Revisit noon sakinah rules before the next assessment.",
   });
 
-  console.log("Madrassah progress: 3 entries recorded for JSS1A students.");
+  console.log("Islamiyyah progress: 3 entries recorded for JSS1A students.");
 }
 
 // ---------------------------------------------------------------------------
@@ -918,7 +1312,7 @@ async function main() {
   await seedSchool();
   const structure = await seedAcademicStructure();
   const staff = await seedStaff();
-  const students = await seedStudentsAndParents(structure);
+  const students = await seedStudentsAndParents(structure, staff.admin.userId);
 
   // Teacher-parent dual role: no service supports granting an additional
   // role + linked record to an already-created User (out of scope for the
@@ -939,6 +1333,8 @@ async function main() {
 
   const assignments = await seedAssignments(structure, staff);
   const results = await seedScoresAttendanceAndResults(structure, staff, students, assignments);
+  const islamiyyah = await seedIslamiyyah(structure, staff, students);
+  await seedPastSession(structure, staff, students, islamiyyah);
   await seedFees(structure, staff, students, results);
   await seedMadrassah(structure, staff, students);
   await seedAdmissions(structure, staff);
@@ -1042,7 +1438,7 @@ async function buildCredentialRows(
   pushStaff(staff.bursar.id, "BURSAR", "Finance portal — fee structures, obligations, payment confirmation.");
   pushStaff(staff.formTeacherJss1a.id, "TEACHER", "Form teacher, JSS1A — full ratings/comments access for the class; also teaches Mathematics in JSS1A and JSS1B.");
   pushStaff(staff.subjectTeacherJss1a.id, "TEACHER", "Subject teacher, JSS1A (English Language) — NOT the form teacher; must be denied ratings/comments.");
-  pushStaff(staff.madrassahTeacher.id, "TEACHER", "Madrassah/Qur'an teacher — records memorisation and tajweed progress.");
+  pushStaff(staff.madrassahTeacher.id, "TEACHER", "Islamiyyah/Qur'an teacher — records memorisation and tajweed progress.");
   pushStaff(staff.teacherParent.id, "TEACHER + PARENT", "Teaches Basic Science, JSS1A. Also the parent of Abdullahi Sani, JSS1B (draft results — finalized-only view).");
   pushStaff(staff.mustChangeTeacher.id, "TEACHER", "mustChangePassword: true — logs in, then every route except /me and change-password returns MUST_CHANGE_PASSWORD.");
 
@@ -1064,7 +1460,11 @@ async function buildCredentialRows(
   }
 
   pushParent(students.twoKidsParent.id, "Two children: Fatima Bello (JSS1A, fully paid) and Hauwa Bello (JSS1B, draft) — the child switcher.");
-  pushParent(students.primaryParent.id, "Primary contact for Zainab Lawal (JSS1A) — one of two linked parents.");
+  pushParent(
+    students.primaryParent.id,
+    "Primary contact for Zainab Lawal (JSS1A) — one of two linked parents. Zainab also has a Weekday Islamiyyah " +
+      "result, 1st in her group.",
+  );
   pushParent(students.secondaryParent.id, "Non-primary contact for Zainab Lawal (JSS1A) — same student as the row above, isPrimaryContact: false.");
 
   const singleParents: Array<{ studentKey: keyof typeof students.jss1a | keyof typeof students.jss1b; notes: string }> = [

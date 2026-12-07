@@ -259,9 +259,28 @@ describe("classes and subjects", () => {
     const res = await request(server)
       .post("/api/classes")
       .set("Authorization", `Bearer ${token}`)
-      .send({ gradeName: "JSS1", arm: "A", order: 1 });
+      .send({ gradeName: "JSS1", arm: "A", order: 1, category: "SECONDARY" });
 
     expect(res.status).toBe(409);
+  });
+
+  it("requires a category on an academic class, and refuses one on an Islamiyyah group", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const post = (body: object) =>
+      request(server).post("/api/classes").set("Authorization", `Bearer ${token}`).send(body);
+
+    expect((await post({ gradeName: "Basic 1", order: 1 })).status).toBe(400);
+    expect(
+      (await post({ gradeName: "Islamiyyah 1", order: 1, programme: "MADRASSAH", category: "BASIC" })).status,
+    ).toBe(400);
+
+    const created = await post({ gradeName: "Nursery 1", order: 1, category: "EARLY_YEARS" });
+    expect(created.status).toBe(201);
+    expect(created.body.category).toBe("EARLY_YEARS");
+
+    const group = await post({ gradeName: "Islamiyyah 1", order: 2, programme: "MADRASSAH" });
+    expect(group.status).toBe(201);
+    expect(group.body.category).toBeNull();
   });
 
   it("rejects a duplicate subject code", async () => {

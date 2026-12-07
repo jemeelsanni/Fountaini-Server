@@ -10,20 +10,28 @@ import { auditMutation } from "../../http/middleware/auditMutation.js";
 import { validate } from "../../http/middleware/validate.js";
 import * as controller from "./results.controller.js";
 import {
+  type ClassResultsQuery,
+  classResultsQuerySchema,
   type ClassTermParams,
   classTermParamsSchema,
   computeResultsSchema,
   computeSessionResultsSchema,
-  idParamsSchema,
+  createPrincipalCommentTemplateSchema,
+  finalizeAllSchema,
   type IdParams,
+  idParamsSchema,
   listResultsForStudentQuerySchema,
   overrideResultSchema,
+  programmeQuerySchema,
   releaseWithholdingSchema,
-  studentSessionParamsSchema,
   type StudentSessionParams,
-  studentTermParamsSchema,
+  studentSessionParamsSchema,
   type StudentTermParams,
+  studentTermParamsSchema,
+  termSummaryQuerySchema,
+  updatePrincipalCommentTemplateSchema,
   writeCommentSchema,
+  writeEarlyYearsSchema,
 } from "./results.schemas.js";
 
 export const resultsRouter = Router();
@@ -36,9 +44,19 @@ resultsRouter.post(
   validate({ body: computeResultsSchema }),
   controller.computeResults,
 );
+// Registered before "/results/:studentId/:termId" for clarity, though a
+// one-segment path can't match that two-segment pattern anyway. No
+// requireScope: the service only ever reads the caller's own studentId and
+// their own linked children — there's no id in the path to check.
+resultsRouter.get(
+  "/results/me",
+  requireRole("PARENT", "STUDENT"),
+  validate({ query: listResultsForStudentQuerySchema }),
+  controller.listMyResults,
+);
 resultsRouter.get(
   "/results/:studentId/:termId",
-  validate({ params: studentTermParamsSchema }),
+  validate({ params: studentTermParamsSchema, query: programmeQuerySchema }),
   requireScope((principal, req) =>
     canReadStudent(principal, (req.params as unknown as StudentTermParams).studentId),
   ),
@@ -53,12 +71,29 @@ resultsRouter.get(
 resultsRouter.get(
   "/classes/:id/results/:termId",
   requireRole("ADMIN", "TEACHER"),
-  validate({ params: classTermParamsSchema }),
+  validate({ params: classTermParamsSchema, query: classResultsQuerySchema }),
   requireScope((principal, req) => {
     const { id, termId } = req.params as unknown as ClassTermParams;
-    return canReadClassResults(principal, id, termId);
+    return canReadClassResults(principal, id, termId, (req.validatedQuery as ClassResultsQuery).programme);
   }),
   controller.listResultsForClass,
+);
+// Whole-school release for a term — Admin → Results' "Publish all". The
+// summary shows what will (SUBMITTED) and won't (DRAFT) be published;
+// finalize-all publishes every SUBMITTED result through finalizeResult and
+// writes its own per-result audit rows (see finalizeAllForTerm), so no
+// auditMutation here.
+resultsRouter.get(
+  "/results/term-summary",
+  requireRole("ADMIN"),
+  validate({ query: termSummaryQuerySchema }),
+  controller.getTermResultsSummary,
+);
+resultsRouter.post(
+  "/results/finalize-all",
+  requireRole("ADMIN"),
+  validate({ body: finalizeAllSchema }),
+  controller.finalizeAllForTerm,
 );
 resultsRouter.post(
   "/results/:id/finalize",
@@ -68,6 +103,31 @@ resultsRouter.post(
     fetchBefore: (id) => prisma.result.findUnique({ where: { id } }),
   }),
   controller.finalizeResult,
+);
+// The form teacher's side of publishing: submit a DRAFT for an admin to
+// publish (finalize, above, stays ADMIN-only), or take a SUBMITTED one back
+// to DRAFT to fix it. Same WHO as the class-teacher comment — the form
+// teacher of the result's class, or ADMIN; the status rules live in the
+// service.
+resultsRouter.post(
+  "/results/:id/submit",
+  requireRole("ADMIN", "TEACHER"),
+  validate({ params: idParamsSchema }),
+  requireScope((principal, req) =>
+    canWriteClassTeacherComment(principal, (req.params as unknown as IdParams).id),
+  ),
+  auditMutation("Result", "RESULT_SUBMITTED_FOR_REVIEW"),
+  controller.submitResultForReview,
+);
+resultsRouter.post(
+  "/results/:id/return-to-draft",
+  requireRole("ADMIN", "TEACHER"),
+  validate({ params: idParamsSchema }),
+  requireScope((principal, req) =>
+    canWriteClassTeacherComment(principal, (req.params as unknown as IdParams).id),
+  ),
+  auditMutation("Result", "RESULT_RETURNED_TO_DRAFT"),
+  controller.returnResultToDraft,
 );
 // Admin escape hatch: a class that never reaches 100% finalized (a student
 // withdrew mid-term, say) never gets the automatic class-wide position pass
@@ -107,7 +167,7 @@ resultsRouter.post(
 );
 resultsRouter.get(
   "/session-results/:studentId/:academicSessionId",
-  validate({ params: studentSessionParamsSchema }),
+  validate({ params: studentSessionParamsSchema, query: programmeQuerySchema }),
   requireScope((principal, req) =>
     canReadStudent(principal, (req.params as unknown as StudentSessionParams).studentId),
   ),
@@ -129,10 +189,53 @@ resultsRouter.patch(
   auditMutation("Result", "CLASS_TEACHER_COMMENT_WRITTEN"),
   controller.writeClassTeacherComment,
 );
+// The Early Years report's weight/height/areas of reinforcement — the same
+// WHO (form teacher of the result's class, or ADMIN) and WHEN (DRAFT only,
+// in the service) as the class-teacher comment just above.
+resultsRouter.patch(
+  "/results/:id/early-years",
+  requireRole("ADMIN", "TEACHER"),
+  validate({ params: idParamsSchema, body: writeEarlyYearsSchema }),
+  requireScope((principal, req) =>
+    canWriteClassTeacherComment(principal, (req.params as unknown as IdParams).id),
+  ),
+  auditMutation("Result", "EARLY_YEARS_DETAILS_WRITTEN"),
+  controller.writeEarlyYearsDetails,
+);
 resultsRouter.patch(
   "/results/:id/principal-comment",
   requireRole("ADMIN"),
   validate({ params: idParamsSchema, body: writeCommentSchema }),
   auditMutation("Result", "PRINCIPAL_COMMENT_WRITTEN"),
   controller.writePrincipalComment,
+);
+
+// The head of school's comment bank — predefined comments by average score,
+// offered when writing a principal comment and used to fill an empty one at
+// publish time (see principalComments.ts).
+resultsRouter.get(
+  "/principal-comment-templates",
+  requireRole("ADMIN"),
+  controller.listPrincipalCommentTemplates,
+);
+resultsRouter.post(
+  "/principal-comment-templates",
+  requireRole("ADMIN"),
+  validate({ body: createPrincipalCommentTemplateSchema }),
+  auditMutation("PrincipalCommentTemplate", "PRINCIPAL_COMMENT_TEMPLATE_CREATED"),
+  controller.createPrincipalCommentTemplate,
+);
+resultsRouter.patch(
+  "/principal-comment-templates/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema, body: updatePrincipalCommentTemplateSchema }),
+  auditMutation("PrincipalCommentTemplate", "PRINCIPAL_COMMENT_TEMPLATE_UPDATED"),
+  controller.updatePrincipalCommentTemplate,
+);
+resultsRouter.delete(
+  "/principal-comment-templates/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema }),
+  auditMutation("PrincipalCommentTemplate", "PRINCIPAL_COMMENT_TEMPLATE_DELETED"),
+  controller.deletePrincipalCommentTemplate,
 );

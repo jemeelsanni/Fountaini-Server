@@ -35,6 +35,13 @@ const FamilyRelationshipSchema = z
   .enum(["FATHER", "MOTHER", "GUARDIAN", "OTHER"])
   .openapi("FamilyRelationship");
 const SubjectTypeSchema = z.enum(["ACADEMIC", "MADRASSAH"]).openapi("SubjectType");
+const ProgrammeSchema = z
+  .enum(["ACADEMIC", "MADRASSAH"])
+  .openapi("Programme", {
+    description:
+      "Which report card: ACADEMIC (regular class) or MADRASSAH (Weekday Madrasa — the Islamiyyah sheet). " +
+      "A student can hold one enrollment, result and set of ratings per programme.",
+  });
 const EnrollmentStatusSchema = z
   .enum(["ACTIVE", "TRANSFERRED_OUT", "WITHDRAWN", "GRADUATED"])
   .openapi("EnrollmentStatus");
@@ -42,7 +49,11 @@ const AssessmentTypeSchema = z.enum(["CA", "EXAM"]).openapi("AssessmentType");
 const ScoreStatusSchema = z.enum(["DRAFT", "SUBMITTED"]).openapi("ScoreStatus");
 const ResultStatusSchema = z.enum(["DRAFT", "SUBMITTED", "FINALIZED"]).openapi("ResultStatus");
 const SessionAverageMethodSchema = z.enum(["SESSION_AVERAGE", "FINAL_TERM_CARRIES"]).openapi("SessionAverageMethod");
-const TraitCategorySchema = z.enum(["AFFECTIVE", "PSYCHOMOTOR"]).openapi("TraitCategory");
+const TraitCategorySchema = z
+  .enum(["AFFECTIVE", "PSYCHOMOTOR", "EARLY_YEARS"])
+  .openapi("TraitCategory", {
+    description: "EARLY_YEARS = the Creche/Early Years report checklist, rated 1-4 (the others are 1-5).",
+  });
 const MadrassahProgressTypeSchema = z
   .enum(["MEMORIZATION", "REVISION", "TAJWEED_ASSESSMENT"])
   .openapi("MadrassahProgressType");
@@ -56,6 +67,13 @@ const FeeCategorySchema = z.enum(["TUITION", "REGISTRATION", "EXAM", "UNIFORM", 
 const FeeObligationStatusSchema = z
   .enum(["PENDING", "PARTIALLY_PAID", "PAID", "WAIVED"])
   .openapi("FeeObligationStatus");
+const FeeAudienceSchema = z
+  .enum(["ALL", "NEW_STUDENTS", "RETURNING_STUDENTS"])
+  .openapi("FeeAudience", {
+    description:
+      "NEW_STUDENTS = no enrollment in the structure's programme in any earlier session (any status); " +
+      "RETURNING_STUDENTS = has one.",
+  });
 const PaymentMethodSchema = z.enum(["BANK_TRANSFER"]).openapi("PaymentMethod");
 const PaymentStatusSchema = z.enum(["PENDING", "CONFIRMED", "REJECTED"]).openapi("PaymentStatus");
 const AttendanceSessionStatusSchema = z.enum(["OPEN", "CLOSED"]).openapi("AttendanceSessionStatus");
@@ -92,10 +110,78 @@ export const SchoolSchema = z
     address: z.string().nullable(),
     contactEmail: z.string().nullable(),
     contactPhone: z.string().nullable(),
+    hasHeadSignature: z.boolean().openapi({
+      description:
+        "Whether a head-of-school signature is uploaded. The image itself is GET /api/school/signature — " +
+        "kept out of this response because it can be megabytes.",
+    }),
     createdAt: isoDateTime(),
     updatedAt: isoDateTime(),
   })
   .openapi("School");
+
+export const HeadSignatureSchema = z
+  .object({
+    headSignature: z.string().nullable().openapi({
+      description:
+        "The head of school's signature for report cards, as a data URL " +
+        "(data:image/png|jpeg|webp;base64,…), at most 2 MB decoded. Null until uploaded.",
+    }),
+  })
+  .openapi("HeadSignature");
+
+/// The school header printed on every ID card — null until the school
+/// record is configured (see id-cards.service.ts).
+const IdCardSchoolSchema = z
+  .object({
+    name: z.string(),
+    address: z.string().nullable(),
+    contactPhone: z.string().nullable(),
+    contactEmail: z.string().nullable(),
+  })
+  .nullable()
+  .openapi("IdCardSchool");
+
+export const StudentIdCardSchema = z
+  .object({
+    id: id(),
+    admissionNumber: z.string(),
+    firstName: z.string(),
+    lastName: z.string(),
+    otherNames: z.string().nullable(),
+    fullName: z.string(),
+    gender: GenderSchema.nullable(),
+    dateOfBirth: isoDateTime().nullable(),
+    registeredAt: isoDateTime().openapi({ description: "The student's admissionDate" }),
+    status: StudentStatusSchema,
+    class: z.object({ id: id(), name: z.string() }).nullable(),
+    academicSession: z.object({ id: id(), name: z.string() }).nullable(),
+    qrCode: z
+      .object({ code: z.string(), version: z.number().int(), issuedAt: isoDateTime() })
+      .nullable()
+      .openapi({ description: "The active QR code — null until one is issued via POST /api/students/:id/qr-code/rotate" }),
+    school: IdCardSchoolSchema,
+  })
+  .openapi("StudentIdCard");
+
+export const StaffIdCardSchema = z
+  .object({
+    id: id(),
+    staffNumber: z.string(),
+    firstName: z.string(),
+    lastName: z.string(),
+    otherNames: z.string().nullable(),
+    fullName: z.string(),
+    department: z.string().nullable(),
+    roles: z.array(RoleSchema),
+    email: z.string().nullable(),
+    phone: z.string().nullable(),
+    employmentDate: isoDateTime().nullable(),
+    registeredAt: isoDateTime().openapi({ description: "When the staff record was created" }),
+    isActive: z.boolean(),
+    school: IdCardSchoolSchema,
+  })
+  .openapi("StaffIdCard");
 
 /// The standard User shape (passwordHash/phone/updatedAt never sent). See
 /// users.service.ts's userListSelect + flattenRoles(). GET
@@ -202,10 +288,17 @@ export const ParentSchema = z
     phone: z.string().nullable(),
     alternatePhone: z.string().nullable(),
     address: z.string().nullable(),
+    email: z.string().nullable().openapi({ description: "The parent's login email, from their User account" }),
+    deletedAt: isoDateTime().nullable(),
     createdAt: isoDateTime(),
     updatedAt: isoDateTime(),
   })
   .openapi("Parent");
+
+export const DeletedParentSchema = ParentSchema.extend({
+  deletedAt: isoDateTime(),
+  purgeAt: isoDateTime(),
+}).openapi("DeletedParent");
 
 export const StudentSchema = z
   .object({
@@ -219,6 +312,7 @@ export const StudentSchema = z
     gender: GenderSchema.nullable(),
     admissionDate: isoDateTime(),
     status: StudentStatusSchema,
+    deletedAt: isoDateTime().nullable(),
     createdAt: isoDateTime(),
     updatedAt: isoDateTime(),
   })
@@ -315,6 +409,12 @@ export const ClassSchema = z
     gradeName: z.string(),
     arm: z.string().nullable(),
     order: z.number().int(),
+    programme: ProgrammeSchema,
+    category: z.enum(["EARLY_YEARS", "BASIC", "SECONDARY"]).nullable().openapi("ClassCategory", {
+      description:
+        "Early Years, Basic 1-5 or Secondary; null on a Weekday Islamiyyah group. EARLY_YEARS classes are " +
+        "reported on the star checklist, not CA/exam scores.",
+    }),
     createdAt: isoDateTime(),
   })
   .openapi("Class");
@@ -328,6 +428,29 @@ export const SubjectSchema = z
     createdAt: isoDateTime(),
   })
   .openapi("Subject");
+
+export const SubjectTemplateSubjectSchema = z
+  .object({
+    subjectId: id(),
+    optional: z.boolean(),
+    subject: SubjectSchema,
+  })
+  .openapi("SubjectTemplateSubject");
+
+export const SubjectTemplateSchema = z
+  .object({
+    id: id(),
+    name: z.string(),
+    description: z.string().nullable(),
+    category: z
+      .enum(["EARLY_YEARS", "BASIC", "SECONDARY"])
+      .nullable()
+      .openapi({ description: "Which classes the template is for; null for a Weekday Islamiyyah template." }),
+    subjects: z.array(SubjectTemplateSubjectSchema).openapi({ description: "Sorted by template order" }),
+    createdAt: isoDateTime(),
+    updatedAt: isoDateTime(),
+  })
+  .openapi("SubjectTemplate");
 
 export const ClassSubjectAssignmentSchema = z
   .object({
@@ -370,6 +493,7 @@ export const EnrollmentSchema = z
     classId: id(),
     academicSessionId: id(),
     status: EnrollmentStatusSchema,
+    programme: ProgrammeSchema,
     enrolledAt: isoDateTime(),
     closedAt: isoDateTime().nullable().openapi({
       description: "Set together with closedByUserId when status moves off ACTIVE",
@@ -467,6 +591,38 @@ export const ScoreSheetSchema = z
   })
   .openapi("ScoreSheet");
 
+/// GET /api/classes/:id/score-sheets/:termId — one row per subject sheet
+/// feeding the class's report card: the form teacher's checklist of what
+/// subject teachers have submitted to them.
+export const ClassScoreSheetSchema = z
+  .object({
+    classSubjectAssignmentId: id(),
+    subject: z.object({ id: id(), name: z.string(), code: z.string(), type: SubjectTypeSchema }),
+    programme: ProgrammeSchema.openapi({ description: "The report card this subject's marks count towards" }),
+    teacher: z.object({ id: id(), firstName: z.string(), lastName: z.string() }),
+    status: z.enum(["NOT_STARTED", "DRAFT", "SUBMITTED"]).openapi({
+      description:
+        "NOT_STARTED: no marks entered. DRAFT: the subject teacher is still working on it. SUBMITTED: " +
+        "handed to the form teacher for review.",
+    }),
+    enteredCount: z.number().int(),
+    expectedCount: z.number().int().openapi({ description: "Enrolled students × assessment components" }),
+    submittedAt: isoDateTime().nullable(),
+  })
+  .openapi("ClassScoreSheet");
+
+export const PrincipalCommentTemplateSchema = z
+  .object({
+    id: id(),
+    minAverage: decimalString(),
+    maxAverage: decimalString(),
+    comment: z.string(),
+    order: z.number().int(),
+    createdAt: isoDateTime(),
+    updatedAt: isoDateTime(),
+  })
+  .openapi("PrincipalCommentTemplate");
+
 export const GradeBandSchema = z
   .object({
     id: id(),
@@ -519,9 +675,25 @@ export const SubjectResultSchema = z
   })
   .openapi("SubjectResult");
 
+/// One assessment component's mark behind a SubjectResult — every
+/// component configured for the session, rawScore null where none was
+/// recorded, so a report sheet's CA/Exam columns line up.
+export const SubjectResultComponentSchema = z
+  .object({
+    assessmentComponentId: id(),
+    code: z.string(),
+    name: z.string(),
+    type: AssessmentTypeSchema,
+    maxScore: decimalString(),
+    rawScore: decimalString().nullable(),
+    order: z.number().int(),
+  })
+  .openapi("SubjectResultComponent");
+
 export const SubjectResultWithRelationsSchema = SubjectResultSchema.extend({
-  classSubjectAssignment: ClassSubjectAssignmentSchema.extend({ subject: SubjectSchema }),
+  classSubjectAssignment: ClassSubjectAssignmentSchema.extend({ subject: SubjectSchema, class: ClassSchema }),
   term: TermSchema,
+  components: z.array(SubjectResultComponentSchema).openapi({ description: "Sorted by order" }),
 }).openapi("SubjectResultWithRelations");
 
 export const ResultSchema = z
@@ -531,6 +703,7 @@ export const ResultSchema = z
     enrollmentId: id(),
     termId: id(),
     status: ResultStatusSchema,
+    programme: ProgrammeSchema,
     totalScore: decimalString().nullable(),
     averageScore: decimalString().nullable(),
     position: z.number().int().nullable().openapi({
@@ -549,6 +722,9 @@ export const ResultSchema = z
     }),
     classTeacherComment: z.string().nullable(),
     principalComment: z.string().nullable(),
+    weightKg: decimalString().nullable().openapi({ description: "Early Years report only" }),
+    heightCm: decimalString().nullable().openapi({ description: "Early Years report only" }),
+    areasOfReinforcement: z.string().nullable().openapi({ description: "Early Years report only" }),
     submittedByUserId: id().nullable(),
     submittedAt: isoDateTime().nullable(),
     finalizedByUserId: id().nullable(),
@@ -561,6 +737,38 @@ export const ResultSchema = z
   })
   .openapi("Result");
 
+const ResultStatusCountsSchema = z.object({
+  draft: z.number().int(),
+  submitted: z.number().int().openapi({ description: "Awaiting release — what finalize-all would publish" }),
+  finalized: z.number().int(),
+});
+
+export const TermResultsSummarySchema = z
+  .object({
+    termId: id(),
+    classes: z
+      .array(
+        ResultStatusCountsSchema.extend({
+          classId: id(),
+          gradeName: z.string(),
+          arm: z.string().nullable(),
+          programme: ProgrammeSchema,
+        }),
+      )
+      .openapi({ description: "Only classes with results this term, in class order" }),
+    totals: ResultStatusCountsSchema,
+  })
+  .openapi("TermResultsSummary");
+
+export const FinalizeAllResultSchema = z
+  .object({
+    finalized: z.number().int(),
+    skippedDraft: z.number().int().openapi({ description: "DRAFT results left alone — not yet submitted" }),
+    failed: z.array(z.object({ resultId: id(), studentName: z.string(), message: z.string() })),
+    classes: z.array(z.object({ classId: id(), finalized: z.number().int() })),
+  })
+  .openapi("FinalizeAllResult");
+
 export const ResultWithStudentSchema = ResultSchema.extend({
   student: StudentSchema,
 }).openapi("ResultWithStudent");
@@ -571,6 +779,9 @@ export const TraitSchema = z
     academicSessionId: id(),
     category: TraitCategorySchema,
     name: z.string(),
+    section: z.string().nullable().openapi({
+      description: "The heading an EARLY_YEARS item prints under (e.g. \"Literacy\"); null otherwise.",
+    }),
     order: z.number().int(),
     isActive: z.boolean().openapi({
       description: "False once deactivated (POST .../traits/:id/deactivate) — can no longer be rated " +
@@ -590,7 +801,11 @@ export const RatingSchema = z
     studentId: id(),
     termId: id(),
     traitId: id(),
+    programme: ProgrammeSchema,
     value: z.number().int(),
+    note: z.string().nullable().openapi({
+      description: "An EARLY_YEARS item's fill-in blanks, \"|\"-separated when there are several.",
+    }),
     enteredByUserId: id(),
     enteredAt: isoDateTime(),
     updatedByUserId: id().nullable(),
@@ -600,7 +815,13 @@ export const RatingSchema = z
 
 export const RatingWithTraitSchema = RatingSchema.omit({ traitId: true })
   .extend({
-    trait: z.object({ id: id(), category: TraitCategorySchema, name: z.string(), order: z.number().int() }),
+    trait: z.object({
+      id: id(),
+      category: TraitCategorySchema,
+      name: z.string(),
+      section: z.string().nullable(),
+      order: z.number().int(),
+    }),
   })
   .openapi("RatingWithTrait");
 
@@ -634,6 +855,7 @@ export const ResultWithTermSchema = ResultSchema.extend({
 export const WithheldResultListItemSchema = z
   .object({
     termId: id(),
+    programme: ProgrammeSchema,
     term: z.object({ id: id(), name: z.string(), order: z.number().int() }),
     session: z.object({ id: id(), name: z.string() }),
     status: z.literal("WITHHELD"),
@@ -645,6 +867,21 @@ export const WithheldResultListItemSchema = z
 export const ResultListItemSchema = z
   .union([ResultWithTermSchema, WithheldResultListItemSchema])
   .openapi("ResultListItem");
+
+/// GET /api/results/me — one entry per student the caller may see results
+/// for (themselves, and/or each linked child).
+export const MyStudentResultsSchema = z
+  .object({
+    student: z.object({
+      id: id(),
+      admissionNumber: z.string(),
+      firstName: z.string(),
+      lastName: z.string(),
+      otherNames: z.string().nullable(),
+    }),
+    results: z.array(ResultListItemSchema),
+  })
+  .openapi("MyStudentResults");
 
 export const SessionSubjectAverageSchema = z
   .object({
@@ -671,6 +908,7 @@ export const SessionResultSchema = z
     enrollmentId: id(),
     academicSessionId: id(),
     status: ResultStatusSchema,
+    programme: ProgrammeSchema,
     averageScore: decimalString().nullable().openapi({
       description: "Mean of subjectAverages' per-subject averages — never computed independently of them.",
     }),
@@ -789,6 +1027,13 @@ export const FeeStructureSchema = z
     academicSessionId: id(),
     termId: id().nullable().openapi({ description: "null = session-wide, not tied to one term" }),
     amountKobo: kobo(),
+    programme: ProgrammeSchema.openapi({
+      description: "Only enrollments in this programme are billed (a Madrasa-only student never gets an ACADEMIC fee).",
+    }),
+    audience: FeeAudienceSchema,
+    gender: GenderSchema.nullable().openapi({
+      description: "null = everyone. A gendered fee skips students whose gender isn't recorded.",
+    }),
     isActive: z.boolean(),
     createdAt: isoDateTime(),
   })

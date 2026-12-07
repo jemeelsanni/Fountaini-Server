@@ -194,12 +194,17 @@ export const BESPOKE_ROUTE_KEYS: readonly string[] = [
   "GET /api/class-subject-assignments/:id/scores",
   "PUT /api/class-subject-assignments/:id/scores",
   "POST /api/class-subject-assignments/:id/scores/submit",
+  "POST /api/class-subject-assignments/:id/scores/return",
+  "GET /api/classes/:id/score-sheets/:termId",
   "GET /api/staff/:id",
   "GET /api/staff/:id/timetable",
   "GET /api/classes/:id/timetable",
   "GET /api/classes/:id/students",
   "GET /api/classes/:id/results/:termId",
   "PATCH /api/results/:id/class-teacher-comment",
+  "PATCH /api/results/:id/early-years",
+  "POST /api/results/:id/submit",
+  "POST /api/results/:id/return-to-draft",
   "GET /api/parents/:id/children",
   "GET /api/students/:id/parents",
   "POST /api/students/:id/qr-code/rotate",
@@ -864,6 +869,32 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
           tokens: assignmentScopeTokens,
         }),
     },
+    // canReviewAssignmentScores: whoever runs the card this subject feeds —
+    // here an ACADEMIC subject in a regular class, so its form teacher; the
+    // subject teacher who submitted the sheet can't send it back to
+    // themself. Same actor split as the class-teacher comment rows.
+    {
+      name: "POST /api/class-subject-assignments/:id/scores/return",
+      method: "post",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/class-subject-assignments/${world.assignment.id}/scores/return`,
+          body: { termId: world.term.id },
+          tokens: classTeacherCommentTokens,
+        }),
+    },
+    // canReadClassResults, as for GET /api/classes/:id/results/:termId.
+    {
+      name: "GET /api/classes/:id/score-sheets/:termId",
+      method: "get",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/classes/${world.class.id}/score-sheets/${world.term.id}`,
+          tokens: classTeacherCommentTokens,
+        }),
+    },
     {
       name: "GET /api/staff/:id",
       method: "get",
@@ -909,6 +940,41 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
         Promise.resolve({
           url: `/api/results/${world.targetResult.id}/class-teacher-comment`,
           body: { comment: "Matrix test comment" },
+          tokens: classTeacherCommentTokens,
+        }),
+    },
+    // Same resolver (canWriteClassTeacherComment) and therefore the same
+    // form-teacher-not-subject-teacher split as the row above.
+    {
+      name: "PATCH /api/results/:id/early-years",
+      method: "patch",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/results/${world.targetResult.id}/early-years`,
+          body: { weightKg: 14.5 },
+          tokens: classTeacherCommentTokens,
+        }),
+    },
+    // Same resolver again. Whether the call then succeeds or 400s on the
+    // result's current status is the service's business, not this matrix's.
+    {
+      name: "POST /api/results/:id/submit",
+      method: "post",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/results/${world.targetResult.id}/submit`,
+          tokens: classTeacherCommentTokens,
+        }),
+    },
+    {
+      name: "POST /api/results/:id/return-to-draft",
+      method: "post",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/results/${world.targetResult.id}/return-to-draft`,
           tokens: classTeacherCommentTokens,
         }),
     },

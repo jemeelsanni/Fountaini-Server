@@ -41,8 +41,13 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "POST /api/payments/:id/confirm",
   "POST /api/payments/:id/reject",
   "PUT /api/class-subject-assignments/:id/scores",
+  // The report cards a sheet feeds have left the form teacher (sent to the
+  // admin, or published) — see cardsLockedReason.
+  "POST /api/class-subject-assignments/:id/scores/submit",
+  "POST /api/class-subject-assignments/:id/scores/return",
   "POST /api/students",
   "PATCH /api/students/:id",
+  "DELETE /api/students/:id",
   "POST /api/students/:id/reissue-credentials",
   "POST /api/students/:id/enrollments",
   "POST /api/results/:id/finalize",
@@ -53,6 +58,8 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "POST /api/timetable-entries",
   "POST /api/school",
   "DELETE /api/fee-structures/:id",
+  // Changing programme/audience/gender after the structure has billed anyone.
+  "PATCH /api/fee-structures/:id",
   "PUT /api/classes/:id/results/:termId/ratings",
   "POST /api/academic-sessions/:id/traits",
   "DELETE /api/class-subject-assignments/:id",

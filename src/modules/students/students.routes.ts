@@ -13,6 +13,7 @@ import {
   type IdParams,
   searchStudentsQuerySchema,
   transferStudentSchema,
+  type TransferStudentBody,
   updateStudentSchema,
 } from "./students.schemas.js";
 
@@ -43,6 +44,8 @@ studentsRouter.get(
   validate({ query: searchStudentsQuerySchema }),
   controller.searchStudents,
 );
+// Registered before "/:id" or Express would match "deleted" as :id.
+studentsRouter.get("/deleted", requireRole("ADMIN"), controller.listDeletedStudents);
 // Registered before "/:id" or Express would match "status" as :id.
 // GRADUATED/WITHDRAWN also close each student's active enrollment(s) — see
 // ENROLLMENT_CLOSING_STATUS (students.service.ts). INACTIVE is a label
@@ -82,6 +85,29 @@ studentsRouter.patch(
 // returns 200 with temporaryPassword in the body — auditMutation's
 // existing redaction (http/middleware/auditMutation.ts) keeps that one
 // field out of the permanent audit log either way.
+// Soft delete for a student created by mistake (409 once they have any
+// record), never purged — see students.service.ts's deleteStudent.
+// fetchBefore includes the parent links because the delete removes them:
+// the audit log's beforeData is where an admin finds who to relink after
+// POST /:id/restore.
+studentsRouter.delete(
+  "/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema }),
+  auditMutation("Student", "STUDENT_DELETED", {
+    fetchBefore: (id) => prisma.student.findUnique({ where: { id }, include: { parents: true } }),
+  }),
+  controller.deleteStudent,
+);
+studentsRouter.post(
+  "/:id/restore",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema }),
+  auditMutation("Student", "STUDENT_RESTORED", {
+    fetchBefore: (id) => prisma.student.findUnique({ where: { id } }),
+  }),
+  controller.restoreStudent,
+);
 studentsRouter.post(
   "/:id/reissue-credentials",
   requireRole("ADMIN"),
@@ -106,18 +132,25 @@ studentsRouter.get(
 // JSS1 B) — 400 for a cross-grade-level target, naming
 // POST /api/students/:id/enrollments as the right tool for that instead
 // (see transferStudent's own comment, students.service.ts, for why).
-// fetchBefore captures the student's current-session enrollment — old
-// class included — before the move, since :id here is the student, not
-// the enrollment.
+// fetchBefore captures the enrollment about to move — old class included —
+// since :id here is the student, not the enrollment. A student can hold one
+// per programme (regular class + Madrasa group), so it's the one in the
+// target class's programme, the same one transferStudent picks.
 studentsRouter.post(
   "/:id/transfer",
   requireRole("ADMIN"),
   validate({ params: idParamsSchema, body: transferStudentSchema }),
   auditMutation("Student", "STUDENT_TRANSFERRED", {
-    fetchBefore: (studentId) =>
-      prisma.enrollment.findFirst({
-        where: { studentId, status: "ACTIVE", academicSession: { isCurrent: true } },
-      }),
+    fetchBefore: async (studentId, req) => {
+      const { classId } = req.body as TransferStudentBody;
+      const target = await prisma.class.findUnique({ where: { id: classId }, select: { programme: true } });
+      if (!target) {
+        return undefined;
+      }
+      return prisma.enrollment.findFirst({
+        where: { studentId, programme: target.programme, status: "ACTIVE", academicSession: { isCurrent: true } },
+      });
+    },
   }),
   controller.transferStudent,
 );

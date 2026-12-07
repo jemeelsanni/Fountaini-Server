@@ -16,6 +16,7 @@ import { listAuditLogQuerySchema } from "../modules/audit/audit.schemas.js";
 import { createFeeStructureSchema, feesSummaryQuerySchema, idParamsSchema as feesIdParamsSchema, listPaymentsQuerySchema, recordPaymentSchema, studentStatementQuerySchema, updateFeeObligationSchema, updateFeeStructureSchema } from "../modules/fees/fees.schemas.js";
 import { paymentHistoryQuerySchema, scopedReportQuerySchema } from "../modules/reports/reports.schemas.js";
 import { createAssessmentComponentSchema, createGradeBandSchema, createGradingScaleSchema, idParamsSchema as gradingIdParamsSchema, updateAssessmentComponentSchema, updateGradeBandSchema } from "../modules/grading/grading.schemas.js";
+import { idParamsSchema as idCardsIdParamsSchema, listStudentIdCardsQuerySchema } from "../modules/id-cards/id-cards.schemas.js";
 import { createProgressSchema, idParamsSchema as madrassahIdParamsSchema } from "../modules/madrassah/madrassah.schemas.js";
 import {
   idParamsSchema as notificationsIdParamsSchema,
@@ -26,25 +27,34 @@ import { createParentSchema, idParamsSchema as parentsIdParamsSchema, linkChildS
 import {
   bulkUpsertRatingsSchema,
   classTermParamsSchema as ratingsClassTermParamsSchema,
+  cardQuerySchema as ratingsCardQuerySchema,
   createTraitSchema,
   idParamsSchema as ratingsIdParamsSchema,
   updateTraitSchema,
 } from "../modules/ratings/ratings.schemas.js";
 import {
+  classResultsQuerySchema,
   classTermParamsSchema,
   computeResultsSchema,
   computeSessionResultsSchema,
+  createPrincipalCommentTemplateSchema,
+  finalizeAllSchema,
   idParamsSchema as resultsIdParamsSchema,
   listResultsForStudentQuerySchema,
   overrideResultSchema,
+  programmeQuerySchema,
   releaseWithholdingSchema,
   studentSessionParamsSchema,
   studentTermParamsSchema,
+  termSummaryQuerySchema,
+  updatePrincipalCommentTemplateSchema,
   writeCommentSchema,
+  writeEarlyYearsSchema,
 } from "../modules/results/results.schemas.js";
-import { createSchoolSchema, updateSchoolSchema } from "../modules/school/school.schemas.js";
-import { bulkUpsertScoresSchema, idParamsSchema as scoresIdParamsSchema, scoresForAssignmentQuerySchema, submitScoresSchema } from "../modules/scores/scores.schemas.js";
+import { createSchoolSchema, setHeadSignatureSchema, updateSchoolSchema } from "../modules/school/school.schemas.js";
+import { bulkUpsertScoresSchema, classScoreSheetsQuerySchema, classTermParamsSchema as scoresClassTermParamsSchema, idParamsSchema as scoresIdParamsSchema, returnScoresSchema, scoresForAssignmentQuerySchema, submitScoresSchema } from "../modules/scores/scores.schemas.js";
 import { createStaffSchema, idParamsSchema as staffIdParamsSchema, updateStaffSchema } from "../modules/staff/staff.schemas.js";
+import { idParamsSchema as subjectTemplatesIdParamsSchema, subjectTemplateInputSchema } from "../modules/subject-templates/subject-templates.schemas.js";
 import { bulkUpdateStudentStatusSchema, createEnrollmentSchema, createStudentSchema, idParamsSchema as studentsIdParamsSchema, searchStudentsQuerySchema, transferStudentSchema, updateStudentSchema } from "../modules/students/students.schemas.js";
 import { createTimeSlotSchema, createTimetableEntrySchema, idParamsSchema as timetableIdParamsSchema } from "../modules/timetable/timetable.schemas.js";
 import { createUserSchema, updateUserEmailSchema, userIdParamsSchema } from "../modules/users/users.schemas.js";
@@ -74,9 +84,11 @@ import {
   FeeObligationSchema,
   FeeObligationWithBalanceSchema,
   FeeStructureSchema,
+  FinalizeAllResultSchema,
   GradeBandSchema,
   GradingScaleSchema,
   GradingScaleWithBandsSchema,
+  HeadSignatureSchema,
   MadrassahProgressSchema,
   MadrassahProgressWithRelationsSchema,
   MarkAllNotificationsReadResultSchema,
@@ -84,6 +96,7 @@ import {
   NotificationDeliveryListResponseSchema,
   NotificationEventSchema,
   NotificationEventWithDeliveriesSchema,
+  DeletedParentSchema,
   ParentSchema,
   PendingActivationUserSchema,
   FeesSummaryResponseSchema,
@@ -98,18 +111,23 @@ import {
   RatingWithTraitSchema,
   ReceiptSchema,
   ReissueCredentialsResultSchema,
+  MyStudentResultsSchema,
   ResultListItemSchema,
   ResultSchema,
   ResultWithRatingsSchema,
   ResultWithStudentSchema,
   ScanResultSchema,
   SchoolSchema,
+  ClassScoreSheetSchema,
+  PrincipalCommentTemplateSchema,
   ScoreSchema,
   ScoreSheetSchema,
   SessionResultWithSubjectAveragesSchema,
   SetupStatusSchema,
+  StaffIdCardSchema,
   StaffSchema,
   StaffWithUserSchema,
+  StudentIdCardSchema,
   StudentParentSchema,
   StudentParentWithParentSchema,
   StudentParentWithStudentSchema,
@@ -120,7 +138,9 @@ import {
   SubjectResultSchema,
   SubjectResultWithRelationsSchema,
   SubjectSchema,
+  SubjectTemplateSchema,
   SurahSchema,
+  TermResultsSummarySchema,
   TermSchema,
   TraitSchema,
   TimeSlotSchema,
@@ -130,6 +150,13 @@ import {
   UpdateUserEmailResultSchema,
   UserSummarySchema,
 } from "./resourceSchemas.js";
+
+/// Named so the generated spec exposes it as a component the frontend's
+/// types can reference — module request schemas are otherwise inlined.
+/// Zod's native .meta({ id }), not .openapi(): the schema is built when
+/// app.ts loads its routes, before zodSetup's extension has run, and a Zod 4
+/// instance created before extendZodWithOpenApi never gains .openapi().
+const SubjectTemplateInputSchema = subjectTemplateInputSchema.meta({ id: "SubjectTemplateInput" });
 
 export interface ResponseSpec {
   description: string;
@@ -183,14 +210,28 @@ const SCOPE_NOTES = {
   canReadParent: "ADMIN, or that parent themself.",
   canReadStudentParents:
     "ADMIN, the student's assigned teacher, or the student themself — not a linked parent.",
-  canReadClassResults: "ADMIN, or that class's form teacher — not a subject teacher assigned to the class.",
+  canReadClassResults:
+    "ADMIN, or whoever runs the requested card: that class's form teacher for its own card (a regular " +
+    "class's Western card, a Madrasa group's Islamiyyah card) — not a subject teacher assigned to the class; " +
+    "a regular class's Islamiyyah subject teachers for its Islamiyyah card (programme=MADRASSAH), which the " +
+    "form teacher can't read.",
   canActOnAssignment: "ADMIN, or the teacher assigned to this specific class-subject assignment.",
+  canReviewAssignmentScores:
+    "ADMIN, or whoever runs the report card this subject's marks count towards: the class's form teacher " +
+    "for its own card; the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
   canReadStaff: "ADMIN, or that staff member themself.",
   canReadClassTimetable:
     "Any TEACHER (assigned or not — timetable data isn't treated as sensitive) or ADMIN; a STUDENT or " +
     "linked PARENT scoped to a class they, or their child, are actually and currently enrolled in.",
   canManageOwnNotification: "ADMIN, or the notification's own recipient.",
-  canWriteClassRatings: "ADMIN, or that class's form teacher — not a subject teacher assigned to the class.",
+  canWriteClassTeacherComment:
+    "ADMIN, or whoever runs the result's card: the form teacher of the result's class for its own card (a " +
+    "regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject " +
+    "teachers for a regular class's Islamiyyah card.",
+  canWriteClassRatings:
+    "ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western " +
+    "card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's " +
+    "Islamiyyah card (programme=MADRASSAH).",
   canReadClassRoster:
     "ADMIN, BURSAR, or a TEACHER assigned to teach some subject in this class for the resolved session — " +
     "not any teacher unconditionally (unlike GET /api/classes/:id/timetable's own rule), and not the " +
@@ -250,7 +291,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     responses: { 200: { description: "OK", schema: TermSchema } },
   },
   "POST /api/classes": {
-    summary: "Create a class",
+    summary:
+      "Create a class. `programme: MADRASSAH` makes it a Weekday Madrasa group — its students get a " +
+      "separate Islamiyyah result alongside their regular class's. Fixed once created.",
     requestBody: createClassSchema,
     responses: { 201: { description: "Created", schema: ClassSchema } },
   },
@@ -277,6 +320,32 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
   "GET /api/subjects": {
     summary: "List subjects",
     responses: { 200: { description: "OK", schema: z.array(SubjectSchema) } },
+  },
+  "GET /api/subject-templates": {
+    summary: "List subject templates by name, each with its subjects in template order",
+    responses: { 200: { description: "OK", schema: z.array(SubjectTemplateSchema) } },
+  },
+  "POST /api/subject-templates": {
+    summary:
+      "Create a subject template. `subjects` array order becomes the template order. 400 for a blank " +
+      "name, a name already used by another template (case-insensitive), an unknown subjectId, or a " +
+      "subjectId listed twice.",
+    requestBody: SubjectTemplateInputSchema,
+    responses: { 201: { description: "Created", schema: SubjectTemplateSchema } },
+  },
+  "PATCH /api/subject-templates/:id": {
+    summary:
+      "Replace a subject template — full body, same rules as create; `subjects` replaces the whole " +
+      "list and its array order becomes the new template order.",
+    requestParams: subjectTemplatesIdParamsSchema,
+    requestBody: SubjectTemplateInputSchema,
+    responses: { 200: { description: "OK", schema: SubjectTemplateSchema } },
+  },
+  "DELETE /api/subject-templates/:id": {
+    summary:
+      "Delete a subject template. Class-subject assignments previously created from it are untouched.",
+    requestParams: subjectTemplatesIdParamsSchema,
+    responses: { 204: noContent },
   },
   "POST /api/class-subject-assignments": {
     summary: "Assign a teacher to a class/subject for an academic session",
@@ -485,7 +554,8 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "Create a fee structure. Targets exactly one of classId (a specific class), gradeName (every " +
       "class at that grade level, e.g. \"JSS1\" — resolved fresh each time obligations are generated, " +
       "not baked in here, so a class added later is still covered), or neither (school-wide). 400 if " +
-      "both classId and gradeName are set.",
+      "both classId and gradeName are set. `programme` (default ACADEMIC), `audience` (default ALL) and " +
+      "`gender` (default everyone) narrow who is billed; a targeted class/grade must be in `programme` (400).",
     requestBody: createFeeStructureSchema,
     responses: { 201: { description: "Created", schema: FeeStructureSchema } },
   },
@@ -500,7 +570,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "own summary for the targeting rules; 400 if the edit would leave both set, whether both are set " +
       "in this same request or one is set here and the other is already on the row from before). " +
       "Never retroactively alters obligations already generated from it — only the next " +
-      "generate-obligations run sees the new amount or targeting.",
+      "generate-obligations run sees the new amount or targeting. 409 if it would change programme, " +
+      "audience or gender after the structure has already billed someone — create a new structure " +
+      "instead, since the existing obligations can't be reconciled.",
     requestParams: feesIdParamsSchema,
     requestBody: updateFeeStructureSchema,
     responses: { 200: { description: "OK", schema: FeeStructureSchema } },
@@ -518,7 +590,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "scope — a specific class, every class at a grade level, or school-wide (see " +
       "POST /api/fee-structures). Targeting is resolved fresh on every call against the live Class " +
       "table, not fixed at the structure's creation time — a class added to a targeted grade level " +
-      "after the structure existed is still covered the next time this runs.",
+      "after the structure existed is still covered the next time this runs. Also filtered by the " +
+      "structure's programme, audience (new vs returning) and gender. Idempotent — students already " +
+      "billed for it are skipped. 400 if no student matches.",
     requestParams: feesIdParamsSchema,
     responses: { 201: { description: "Created", schema: z.array(FeeObligationSchema) } },
   },
@@ -784,6 +858,12 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary: "List parents",
     responses: { 200: { description: "OK", schema: z.array(ParentSchema) } },
   },
+  "GET /api/parents/deleted": {
+    summary:
+      "List soft-deleted parents still within the 30-day restore window, most recently deleted first. " +
+      "`purgeAt` is when each is permanently removed; restore one via POST /api/parents/:id/restore.",
+    responses: { 200: { description: "OK", schema: z.array(DeletedParentSchema) } },
+  },
   "GET /api/parents/:id": {
     summary: "Get one parent",
     requestParams: parentsIdParamsSchema,
@@ -797,6 +877,23 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "how they sign in; that's a separate, audited endpoint, not folded into this profile edit.",
     requestParams: parentsIdParamsSchema,
     requestBody: updateParentSchema,
+    responses: { 200: { description: "OK", schema: ParentSchema } },
+  },
+  "DELETE /api/parents/:id": {
+    summary:
+      "Soft-delete a parent: unlinks every child immediately, removes the PARENT role, revokes their " +
+      "sessions, and deactivates the account if PARENT was its only role (a staff-parent keeps their " +
+      "staff access). Hidden from every parent endpoint from then on, restorable via " +
+      "POST /api/parents/:id/restore, and permanently removed after 30 days.",
+    requestParams: parentsIdParamsSchema,
+    responses: { 204: noContent },
+  },
+  "POST /api/parents/:id/restore": {
+    summary:
+      "Restore a soft-deleted parent within the 30-day window: gives back the PARENT role and " +
+      "reactivates the account. Children are not relinked — link them again via " +
+      "POST /api/parents/:id/children.",
+    requestParams: parentsIdParamsSchema,
     responses: { 200: { description: "OK", schema: ParentSchema } },
   },
   "GET /api/parents/:id/children": {
@@ -856,22 +953,61 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary:
       "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's " +
       "Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole " +
-      "batch if any targeted student's result is no longer DRAFT. Appear on the result read once written.",
+      "batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. " +
+      "Ratings belong to one report card: `programme` picks it (default: the class's own programme). " +
+      "MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject " +
+      "teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise).",
     requestParams: ratingsClassTermParamsSchema,
+    requestQuery: ratingsCardQuerySchema,
     requestBody: bulkUpsertRatingsSchema,
     responses: { 200: { description: "OK", schema: z.array(RatingWithTraitSchema) } },
     scopeNote: SCOPE_NOTES.canWriteClassRatings,
   },
 
+  // --- principal comment bank ------------------------------------------------
+  "GET /api/principal-comment-templates": {
+    summary:
+      "List the head of school's predefined comments, each for a range of report-card averages " +
+      "(inclusive). Every template covering a card's average is a suggestion; the first by `order` fills " +
+      "an empty principalComment when the card is published. An Early Years card has no average score, so " +
+      "it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
+    responses: { 200: { description: "OK", schema: z.array(PrincipalCommentTemplateSchema) } },
+  },
+  "POST /api/principal-comment-templates": {
+    summary: "Add a predefined head-of-school comment for a range of averages",
+    requestBody: createPrincipalCommentTemplateSchema,
+    responses: { 201: { description: "Created", schema: PrincipalCommentTemplateSchema } },
+  },
+  "PATCH /api/principal-comment-templates/:id": {
+    summary: "Edit a predefined head-of-school comment. 400 if the merged range has maxAverage below minAverage",
+    requestParams: resultsIdParamsSchema,
+    requestBody: updatePrincipalCommentTemplateSchema,
+    responses: { 200: { description: "OK", schema: PrincipalCommentTemplateSchema } },
+  },
+  "DELETE /api/principal-comment-templates/:id": {
+    summary: "Delete a predefined head-of-school comment. Comments already on report cards are untouched",
+    requestParams: resultsIdParamsSchema,
+    responses: { 204: noContent },
+  },
+
   // --- results ----------------------------------------------------------------
   "POST /api/results/compute": {
-    summary: "Compute/refresh DRAFT report-card results for a class/term from submitted subject results",
+    summary:
+      "Compute/refresh DRAFT report-card results for a class/term from submitted subject results — one " +
+      "result per report card. The subject decides the card: Islamiyyah subjects (type MADRASSAH) count " +
+      "only towards the Islamiyyah result (programme MADRASSAH), every other subject only towards the " +
+      "Western result (ACADEMIC); everything taught in a Madrasa group is Islamiyyah. A regular class with " +
+      "an Islamiyyah subject returns both cards' results, each with its own total, average and position.",
     requestBody: computeResultsSchema,
     responses: { 200: { description: "OK", schema: z.array(ResultSchema) } },
   },
   "GET /api/results/:studentId/:termId": {
-    summary: "Get a student's report-card result for a term, with this term's affective/psychomotor ratings",
+    summary:
+      "Get a student's report-card result for a term, with this term's affective/psychomotor ratings. " +
+      "`programme` picks the card (default ACADEMIC; MADRASSAH for the Islamiyyah sheet) — the two are " +
+      "computed, ranked, rated and commented on separately.",
     requestParams: studentTermParamsSchema,
+    requestQuery: programmeQuerySchema,
     responses: { 200: { description: "OK", schema: ResultWithRatingsSchema } },
     scopeNote:
       `${SCOPE_NOTES.canReadStudent} A PARENT or STUDENT caller only ever sees a FINALIZED result — ` +
@@ -879,6 +1015,16 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "PARENT/STUDENT caller, a FINALIZED result with an outstanding fee balance for this term (or a " +
       "session-wide, not-term-specific fee) is withheld — see the 402 response below, not returned here " +
       "as 200. Released via POST /results/:id/release-withholding.",
+  },
+  "GET /api/results/me": {
+    summary:
+      "Every published result for the caller in one request: a STUDENT's own, and a PARENT's for each linked " +
+      "child (both, for a user holding both roles), grouped per student and ordered by name, newest term " +
+      "first. FINALIZED results only — always, even for a staff-parent who'd otherwise see drafts — and a " +
+      "term withheld for unpaid fees appears as the same WithheldResultListItem (status: \"WITHHELD\") as " +
+      "GET /api/students/:id/results. Optional academicSessionId narrows to one session.",
+    requestQuery: listResultsForStudentQuerySchema,
+    responses: { 200: { description: "OK", schema: z.array(MyStudentResultsSchema) } },
   },
   "GET /api/students/:id/results": {
     summary: "List a student's report-card results across terms, newest first",
@@ -893,14 +1039,20 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "place of the normal result fields, distinguishable by that status value.",
   },
   "GET /api/classes/:id/results/:termId": {
-    summary: "List a class's report-card results for a term",
+    summary:
+      "List a class's report-card results for a term, one card at a time: `programme` picks it (default: " +
+      "the class's own programme — a regular class's Western card). MADRASSAH on a regular class lists its " +
+      "Islamiyyah card, readable by the form teacher and by the class's Islamiyyah subject teachers.",
     requestParams: classTermParamsSchema,
+    requestQuery: classResultsQuerySchema,
     responses: { 200: { description: "OK", schema: z.array(ResultWithStudentSchema) } },
     scopeNote: SCOPE_NOTES.canReadClassResults,
   },
   "POST /api/results/:id/finalize": {
     summary:
-      "Finalize a report-card result, locking it except via override. Snapshots daysPresent/" +
+      "Publish a SUBMITTED report-card result (one the form teacher sent for review — a DRAFT is a 400), " +
+      "locking it except via override. An empty principalComment is filled from the comment bank for the " +
+      "card's average (GET /principal-comment-templates). Snapshots daysPresent/" +
       "daysSchoolOpened at this moment (never recomputed later). Once every actively-enrolled student " +
       "in this class+term is FINALIZED, this call also triggers the class-wide position/outOf pass " +
       "(ranked strictly among FINALIZED peers, ties sharing a position) — see " +
@@ -938,13 +1090,17 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "Roll up a class's students' FINALIZED term results into per-session results, per subject then " +
       "overall — averaged or carried-forward per GradingScale.sessionAverageMethod. A student with only " +
       "some terms FINALIZED is averaged over those, never counting a missing term as zero. Purely " +
-      "derived, so every row this produces is immediately FINALIZED — there's no separate finalize step.",
+      "derived, so every row this produces is immediately FINALIZED — there's no separate finalize step. " +
+      "Scoped to the class's programme, like POST /results/compute.",
     requestBody: computeSessionResultsSchema,
     responses: { 200: { description: "OK", schema: z.array(SessionResultWithSubjectAveragesSchema) } },
   },
   "GET /api/session-results/:studentId/:academicSessionId": {
-    summary: "Get a student's session-level rollup result, with its per-subject averages",
+    summary:
+      "Get a student's session-level rollup result, with its per-subject averages. `programme` picks the " +
+      "card, as for GET /results/:studentId/:termId.",
     requestParams: studentSessionParamsSchema,
+    requestQuery: programmeQuerySchema,
     responses: { 200: { description: "OK", schema: SessionResultWithSubjectAveragesSchema } },
     scopeNote:
       `${SCOPE_NOTES.canReadStudent} Same finalized-only visibility and fee-withholding rules as ` +
@@ -957,7 +1113,55 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     requestParams: resultsIdParamsSchema,
     requestBody: writeCommentSchema,
     responses: { 200: { description: "OK", schema: ResultSchema } },
-    scopeNote: SCOPE_NOTES.canReadClassResults,
+    scopeNote: SCOPE_NOTES.canWriteClassTeacherComment,
+  },
+  "PATCH /api/results/:id/early-years": {
+    summary:
+      "Write the Early Years (Creche) report's weightKg, heightCm and areasOfReinforcement on a DRAFT " +
+      "result. Omitted fields are left alone, null clears one; at least one is required. Same who/when " +
+      "rules as the class-teacher comment: the form teacher of the result's class or ADMIN, DRAFT only.",
+    requestParams: resultsIdParamsSchema,
+    requestBody: writeEarlyYearsSchema,
+    responses: { 200: { description: "OK", schema: ResultSchema } },
+    scopeNote: SCOPE_NOTES.canWriteClassTeacherComment,
+  },
+  "GET /api/results/term-summary": {
+    summary:
+      "Per-class, per-card counts of a term's results by status (draft / submitted / finalized), for the " +
+      "whole-school release — a regular class with Islamiyyah subjects has one row per card, `programme` " +
+      "being the card's. The `programme` query narrows to ACADEMIC or MADRASSAH; omitted means both. 404 for " +
+      "an unknown term.",
+    requestQuery: termSummaryQuerySchema,
+    responses: { 200: { description: "OK", schema: TermResultsSummarySchema } },
+  },
+  "POST /api/results/finalize-all": {
+    summary:
+      "Publish every SUBMITTED result for a term across all classes — or one class with `classId` (optionally " +
+      "one programme, i.e. one card), each " +
+      "exactly as POST /results/:id/finalize would — attendance snapshot, class ranking, a RESULT_FINALIZED " +
+      "audit row each. DRAFT results are never touched, only counted (skippedDraft). One failure doesn't " +
+      "stop the rest; failures are listed. Nothing submitted is a 200 with finalized: 0. 404 for an " +
+      "unknown term or class.",
+    requestBody: finalizeAllSchema,
+    responses: { 200: { description: "OK", schema: FinalizeAllResultSchema } },
+  },
+  "POST /api/results/:id/submit": {
+    summary:
+      "Form teacher submits a DRAFT result for an admin to publish (DRAFT -> SUBMITTED). Publishing stays " +
+      "ADMIN-only (POST /results/:id/finalize, which accepts DRAFT or SUBMITTED). While SUBMITTED, comments " +
+      "and ratings are locked as for a published result. 400 if it isn't DRAFT.",
+    requestParams: resultsIdParamsSchema,
+    responses: { 200: { description: "OK", schema: ResultSchema } },
+    scopeNote: SCOPE_NOTES.canWriteClassTeacherComment,
+  },
+  "POST /api/results/:id/return-to-draft": {
+    summary:
+      "Take a SUBMITTED result back to DRAFT so its remarks/ratings can be changed — the form teacher " +
+      "fixing a mistake, or an admin sending it back. 400 if it isn't SUBMITTED (a published result needs " +
+      "the override endpoint).",
+    requestParams: resultsIdParamsSchema,
+    responses: { 200: { description: "OK", schema: ResultSchema } },
+    scopeNote: SCOPE_NOTES.canWriteClassTeacherComment,
   },
   "PATCH /api/results/:id/principal-comment": {
     summary: "Write the principal's comment on a DRAFT result — not an override, no ResultOverride row",
@@ -967,6 +1171,35 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
   },
 
   // --- school -----------------------------------------------------------------
+  // --- id cards -------------------------------------------------------------
+  "GET /api/id-cards/students": {
+    summary:
+      "ID card data for every ACTIVE-enrolled student in a class (academicSessionId defaults to the current " +
+      "session), ordered by name — for printing a class's cards in one go. Same shape as " +
+      "GET /api/id-cards/students/:id.",
+    requestQuery: listStudentIdCardsQuerySchema,
+    responses: { 200: { description: "OK", schema: z.array(StudentIdCardSchema) } },
+  },
+  "GET /api/id-cards/students/:id": {
+    summary:
+      "Everything printed on a student's ID card: name, admission number, registration (admission) date, " +
+      "current-session class, active QR code, and the school header. Read-only — qrCode is null until one " +
+      "is issued via POST /api/students/:id/qr-code/rotate.",
+    requestParams: idCardsIdParamsSchema,
+    responses: { 200: { description: "OK", schema: StudentIdCardSchema } },
+  },
+  "GET /api/id-cards/staff": {
+    summary: "ID card data for every active staff member, ordered by name. Same shape as GET /api/id-cards/staff/:id.",
+    responses: { 200: { description: "OK", schema: z.array(StaffIdCardSchema) } },
+  },
+  "GET /api/id-cards/staff/:id": {
+    summary:
+      "Everything printed on a staff ID card: name, staff number, department, roles, employment date, " +
+      "registration date, and the school header.",
+    requestParams: idCardsIdParamsSchema,
+    responses: { 200: { description: "OK", schema: StaffIdCardSchema } },
+  },
+
   "GET /api/school": {
     summary: "Get the school's singleton record",
     responses: { 200: { description: "OK", schema: SchoolSchema } },
@@ -979,6 +1212,25 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
   "PATCH /api/school": {
     summary: "Update the school's singleton record",
     requestBody: updateSchoolSchema,
+    responses: { 200: { description: "OK", schema: SchoolSchema } },
+  },
+  "GET /api/school/signature": {
+    summary:
+      "The head of school's signature image, for printing on report cards. Separate from GET /api/school " +
+      "(which only says hasHeadSignature) so ordinary page loads don't carry a multi-megabyte image.",
+    responses: { 200: { description: "OK", schema: HeadSignatureSchema } },
+  },
+  "PUT /api/school/signature": {
+    summary:
+      "Upload or replace the head of school's signature printed on report cards. `dataUrl` must be a " +
+      "base64 PNG, JPEG or WebP data URL whose image is at most 2 MB (this route alone accepts a body " +
+      "up to 3 MB); anything else is a 400 with a readable message. The audit log records that it was " +
+      "set, never the image.",
+    requestBody: setHeadSignatureSchema,
+    responses: { 200: { description: "OK", schema: SchoolSchema } },
+  },
+  "DELETE /api/school/signature": {
+    summary: "Remove the head of school's signature (headSignature becomes null)",
     responses: { 200: { description: "OK", schema: SchoolSchema } },
   },
 
@@ -1007,14 +1259,39 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     scopeNote: SCOPE_NOTES.canActOnAssignment,
   },
   "POST /api/class-subject-assignments/:id/scores/submit": {
-    summary: "Submit a class-subject assignment's scores for a term, computing SubjectResults",
+    summary:
+      "Submit a class-subject assignment's scores for a term to the form teacher: computes SubjectResults " +
+      "and rebuilds the class's DRAFT report cards so the form teacher sees them. 409 once those report " +
+      "cards have been sent to the admin (the form teacher must withdraw them first) or published.",
     requestParams: scoresIdParamsSchema,
     requestBody: submitScoresSchema,
     responses: { 200: { description: "OK", schema: z.array(SubjectResultSchema) } },
     scopeNote: SCOPE_NOTES.canActOnAssignment,
   },
+  "POST /api/class-subject-assignments/:id/scores/return": {
+    summary:
+      "Return a submitted subject sheet to its subject teacher: its scores and subject results go back to " +
+      "DRAFT (editable again, and off the report cards until resubmitted), and the class's DRAFT report " +
+      "cards are rebuilt. 400 if the sheet isn't submitted; 409 once the report cards it feeds have been " +
+      "sent to the admin or published. Returns the sheet as GET .../scores does.",
+    requestParams: scoresIdParamsSchema,
+    requestBody: returnScoresSchema,
+    responses: { 200: { description: "OK", schema: ScoreSheetSchema } },
+    scopeNote: SCOPE_NOTES.canReviewAssignmentScores,
+  },
+  "GET /api/classes/:id/score-sheets/:termId": {
+    summary:
+      "Every subject sheet feeding a class's report card for a term, with its teacher and status " +
+      "(NOT_STARTED / DRAFT / SUBMITTED). `programme` narrows to one card's subjects; omitted, all of them.",
+    requestParams: scoresClassTermParamsSchema,
+    requestQuery: classScoreSheetsQuerySchema,
+    responses: { 200: { description: "OK", schema: z.array(ClassScoreSheetSchema) } },
+    scopeNote: SCOPE_NOTES.canReadClassResults,
+  },
   "GET /api/students/:id/scores": {
-    summary: "Get a student's subject results",
+    summary:
+      "Get a student's submitted subject results. A PARENT or STUDENT caller only gets the ones on a " +
+      "published (FINALIZED) report card that isn't withheld for fees.",
     requestParams: scoresIdParamsSchema,
     responses: { 200: { description: "OK", schema: z.array(SubjectResultWithRelationsSchema) } },
     scopeNote: SCOPE_NOTES.canReadStudent,
@@ -1084,6 +1361,28 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     responses: { 200: { description: "OK", schema: StudentSchema } },
     scopeNote: SCOPE_NOTES.canReadStudent,
   },
+  "DELETE /api/students/:id": {
+    summary:
+      "Soft-delete a student created by mistake — never permanently removed. 409 if the student has any " +
+      "fee obligation, score, result, rating, madrassah or attendance record (the message lists which); set " +
+      "status WITHDRAWN for a student who actually left. Closes their active enrollment(s), unlinks every " +
+      "parent, and deactivates their login. Hidden from every student endpoint from then on; restore via " +
+      "POST /api/students/:id/restore.",
+    requestParams: studentsIdParamsSchema,
+    responses: { 204: noContent },
+  },
+  "GET /api/students/deleted": {
+    summary: "List soft-deleted students, most recently deleted first. Restore one via POST /api/students/:id/restore.",
+    responses: { 200: { description: "OK", schema: z.array(StudentSchema) } },
+  },
+  "POST /api/students/:id/restore": {
+    summary:
+      "Restore a soft-deleted student: reopens the enrollment(s) the delete closed and reactivates their " +
+      "login. Parents are not relinked — the STUDENT_DELETED audit entry records who they were; link them " +
+      "again via POST /api/parents/:id/children.",
+    requestParams: studentsIdParamsSchema,
+    responses: { 200: { description: "OK", schema: StudentSchema } },
+  },
   "PATCH /api/students/:id": {
     summary:
       "BREAKING CHANGE — the old `userId`/`issueLogin`/`email` fields are gone entirely. A " +
@@ -1135,7 +1434,10 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     scopeNote: SCOPE_NOTES.canReadStudentParents,
   },
   "POST /api/students/:id/enrollments": {
-    summary: "Enroll a student in a class for an academic session",
+    summary:
+      "Enroll a student in a class for an academic session. In the same transaction, bills the student " +
+      "for every active fee structure in that session the new enrollment matches (class/grade/school-wide, " +
+      "programme, audience, gender) — same rules as generate-obligations, never duplicating one.",
     requestParams: studentsIdParamsSchema,
     requestBody: createEnrollmentSchema,
     responses: { 201: { description: "Created", schema: EnrollmentSchema } },
@@ -1155,7 +1457,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "than the student's current one (e.g. JSS1 to JSS2) — this endpoint only covers arms of the same " +
       "grade level (e.g. JSS1 A to JSS1 B); a cross-grade move is POST /api/students/:id/enrollments " +
       "instead. No partial-term awareness: a result already FINALIZED before the move is re-ranked " +
-      "against its new class's cohort the next time that class is ranked, same as any other re-rank.",
+      "against its new class's cohort the next time that class is ranked, same as any other re-rank. " +
+      "Fees: bills any active fee structure the new class matches; obligations from the old class are " +
+      "left as they are.",
     requestParams: studentsIdParamsSchema,
     requestBody: transferStudentSchema,
     responses: { 200: { description: "OK", schema: EnrollmentSchema } },

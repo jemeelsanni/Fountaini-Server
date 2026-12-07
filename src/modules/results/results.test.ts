@@ -22,6 +22,7 @@ import {
   enrollStudent,
 } from "../../test/factories.js";
 import { awaitLockWaiter } from "../../test/awaitLockWaiter.js";
+import { submitForReview } from "../../test/submitForReview.js";
 import { resetDb } from "../../test/resetDb.js";
 import { waitForAuditLog } from "../../test/waitForAuditLog.js";
 import { waitForNotification } from "../../test/waitForNotification.js";
@@ -91,7 +92,7 @@ describe("computeResultsForClass — first-ever compute", () => {
 
     expect(results).toHaveLength(1);
     const created = await prisma.result.findUnique({
-      where: { studentId_termId: { studentId: student.id, termId: term.id } },
+      where: { studentId_termId_programme: { studentId: student.id, termId: term.id, programme: "ACADEMIC" } },
     });
     expect(created).not.toBeNull();
     expect(created?.status).toBe("DRAFT");
@@ -192,7 +193,7 @@ describe("computeResultsForClass scopes subject results by student, not by the c
     const finalized = await finalizeResult(
       (
         await prisma.result.create({
-          data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT", totalScore: 80, averageScore: 80 },
+          data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "SUBMITTED", totalScore: 80, averageScore: 80 },
         })
       ).id,
       adminUser.id,
@@ -300,6 +301,7 @@ describe("full report card lifecycle", () => {
     expect(result1?.status).toBe("DRAFT");
 
     // --- Finalize student1's result ---
+    await submitForReview((result1 as unknown as { id: string }).id);
     const finalizeRes = await request(server)
       .post(`/api/results/${(result1 as unknown as { id: string }).id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -419,6 +421,7 @@ describe("class teacher / principal comments — normal (non-override) write pat
     const { result, formTeacherToken } = await buildDraftResultWithFormTeacher();
     const { token: adminToken, user: adminUser } = await createAdmin("admin3@test.local");
 
+    await submitForReview(result.id);
     const finalizeRes = await request(server)
       .post(`/api/results/${result.id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -506,6 +509,7 @@ describe("compute/finalize concurrency", () => {
       // first, then compute's queued write runs — which (on the fix)
       // re-checks status fresh at that moment and finds it's since become
       // FINALIZED.
+      await submitForReview(resultId);
       const [, computeResults2] = await awaitLockWaiter(
         "Result",
         resultId,
@@ -958,6 +962,7 @@ describe("Session results (Feature A)", () => {
     const result = (computeRes.body as Array<{ id: string; studentId: string }>).find(
       (r) => r.studentId === world.student.id,
     );
+    await submitForReview(result!.id);
     await request(server)
       .post(`/api/results/${result?.id}/finalize`)
       .set("Authorization", `Bearer ${world.adminToken}`);
@@ -1097,6 +1102,7 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
       data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT", averageScore: 80 },
     });
 
+    await submitForReview(result.id);
     const finalizeRes = await request(server)
       .post(`/api/results/${result.id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -1146,6 +1152,7 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
       data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT", averageScore: 80 },
     });
 
+    await submitForReview(result.id);
     const finalizeRes = await request(server)
       .post(`/api/results/${result.id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -1180,6 +1187,7 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
     // Finalize three of the four first — the class isn't complete yet, so
     // no position-fill should fire.
     for (const { result } of [top, tiedA, tiedB]) {
+      await submitForReview(result.id);
       await request(server).post(`/api/results/${result.id}/finalize`).set("Authorization", `Bearer ${adminToken}`);
     }
     const stillIncomplete = await prisma.result.findUniqueOrThrow({ where: { id: top.result.id } });
@@ -1187,6 +1195,7 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
 
     // The last student finalizes — this is the one that completes the class
     // and triggers the automatic class-wide ranking pass.
+    await submitForReview(last.result.id);
     const lastFinalizeRes = await request(server)
       .post(`/api/results/${last.result.id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -1237,6 +1246,7 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
       },
     });
 
+    await submitForReview(finalizedResult.id);
     await request(server)
       .post(`/api/results/${finalizedResult.id}/finalize`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -1562,5 +1572,175 @@ describe("a graduated student's historical results", () => {
       .set("Authorization", `Bearer ${adminToken}`);
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(1);
+  });
+});
+
+describe("GET /api/results/me", () => {
+  async function seedFamily() {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const { parent, token: parentToken } = await createParent("parent@test.local");
+
+    const published = await prisma.student.create({
+      data: { admissionNumber: "ADM-101", firstName: "Aisha", lastName: "Bello" },
+    });
+    const draft = await prisma.student.create({
+      data: { admissionNumber: "ADM-102", firstName: "Musa", lastName: "Yusuf" },
+    });
+    for (const [student, status] of [
+      [published, "FINALIZED"],
+      [draft, "DRAFT"],
+    ] as const) {
+      const enrollment = await enrollStudent(student.id, klass.id, session.id);
+      await prisma.studentParent.create({ data: { parentId: parent.id, studentId: student.id, relationship: "MOTHER" } });
+      await prisma.result.create({
+        data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status, totalScore: 80, averageScore: 80 },
+      });
+    }
+    return { session, term, klass, parentToken, published, draft };
+  }
+
+  it("gives a parent every linked child, with only FINALIZED results", async () => {
+    const { term, parentToken, published, draft } = await seedFamily();
+
+    const res = await request(server).get("/api/results/me").set("Authorization", `Bearer ${parentToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.map((entry: { student: { id: string } }) => entry.student.id)).toEqual([published.id, draft.id]);
+    expect(res.body[0].results).toHaveLength(1);
+    expect(res.body[0].results[0]).toMatchObject({ termId: term.id, status: "FINALIZED" });
+    expect(res.body[1].results).toEqual([]);
+  });
+
+  it("gives a student only their own published results", async () => {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const { student, token } = await createStudentWithLogin("student@test.local", "ADM-201");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    await prisma.result.create({
+      data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "FINALIZED" },
+    });
+    const classmate = await createBareStudent("ADM-202");
+    const classmateEnrollment = await enrollStudent(classmate.id, klass.id, session.id);
+    await prisma.result.create({
+      data: { studentId: classmate.id, enrollmentId: classmateEnrollment.id, termId: term.id, status: "FINALIZED" },
+    });
+
+    const res = await request(server).get("/api/results/me").set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].student.id).toBe(student.id);
+    expect(res.body[0].results).toHaveLength(1);
+  });
+
+  it("returns an empty list for a parent with no children", async () => {
+    const { token } = await createParent("lonely@test.local");
+    const res = await request(server).get("/api/results/me").set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([]);
+  });
+
+  it("rejects staff — this is the parent/student view", async () => {
+    const { token } = await createTeacher("teacher@test.local");
+    const res = await request(server).get("/api/results/me").set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("submit for review / return to draft", () => {
+  async function setup() {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+    const { staff: formTeacher, token: formTeacherToken } = await createTeacher("form-teacher@test.local");
+    await prisma.classFormTeacher.create({
+      data: { classId: klass.id, teacherId: formTeacher.id, academicSessionId: session.id },
+    });
+    const { staff: subjectTeacher, token: subjectTeacherToken } = await createTeacher("subject-teacher@test.local");
+    const subject = await createSubject("Mathematics", "MTH");
+    await createAssignment(klass.id, subject.id, subjectTeacher.id, session.id);
+    const { user: admin, token: adminToken } = await createAdmin("admin@test.local");
+    const [result] = await computeResultsForClass({ classId: klass.id, termId: term.id });
+    const call = (token: string, action: "submit" | "return-to-draft" | "finalize" | "class-teacher-comment") =>
+      action === "class-teacher-comment"
+        ? request(server)
+            .patch(`/api/results/${result!.id}/class-teacher-comment`)
+            .set("Authorization", `Bearer ${token}`)
+            .send({ comment: "Edited" })
+        : request(server).post(`/api/results/${result!.id}/${action}`).set("Authorization", `Bearer ${token}`);
+    return { result: result!, admin, adminToken, formTeacherToken, subjectTeacherToken, call };
+  }
+
+  it("lets the form teacher submit, locks remarks while submitted, and an admin publishes it", async () => {
+    const { formTeacherToken, adminToken, call } = await setup();
+
+    const submitted = await call(formTeacherToken, "submit");
+    const lockedComment = await call(formTeacherToken, "class-teacher-comment");
+    const teacherFinalize = await call(formTeacherToken, "finalize");
+    const published = await call(adminToken, "finalize");
+
+    expect(submitted.status).toBe(200);
+    expect(submitted.body).toMatchObject({ status: "SUBMITTED" });
+    expect(submitted.body.submittedAt).not.toBeNull();
+    expect(lockedComment.status).toBe(400);
+    expect(teacherFinalize.status).toBe(403);
+    expect(published.status).toBe(200);
+    expect(published.body.status).toBe("FINALIZED");
+  });
+
+  it("returns a submitted result to draft so it can be edited again, and clears the submission", async () => {
+    const { formTeacherToken, call } = await setup();
+    await call(formTeacherToken, "submit");
+
+    const reopened = await call(formTeacherToken, "return-to-draft");
+    const edited = await call(formTeacherToken, "class-teacher-comment");
+
+    expect(reopened.status).toBe(200);
+    expect(reopened.body).toMatchObject({ status: "DRAFT", submittedAt: null, submittedByUserId: null });
+    expect(edited.status).toBe(200);
+  });
+
+  it("rejects submitting twice, returning a draft, and touching a published result", async () => {
+    const { result, admin, formTeacherToken, call } = await setup();
+
+    const draftReturn = await call(formTeacherToken, "return-to-draft");
+    await call(formTeacherToken, "submit");
+    const secondSubmit = await call(formTeacherToken, "submit");
+    await finalizeResult(result.id, admin.id);
+    const publishedReturn = await call(formTeacherToken, "return-to-draft");
+
+    expect(draftReturn.status).toBe(400);
+    expect(secondSubmit.status).toBe(400);
+    expect(secondSubmit.body.error.message).toBe("This result has already been submitted for review");
+    expect(publishedReturn.status).toBe(400);
+  });
+
+  it("lets an admin write the principal's comment while the result awaits release, but not the form teacher's", async () => {
+    const { formTeacherToken, adminToken, result, call } = await setup();
+    await call(formTeacherToken, "submit");
+
+    const principal = await request(server)
+      .patch(`/api/results/${result.id}/principal-comment`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ comment: "Well done." });
+    const teacher = await call(formTeacherToken, "class-teacher-comment");
+
+    expect(principal.status).toBe(200);
+    expect(principal.body).toMatchObject({ principalComment: "Well done.", status: "SUBMITTED" });
+    expect(teacher.status).toBe(400);
+    expect(teacher.body.error.message).toMatch(/submitted for review — return it to draft first/);
+  });
+
+  it("doesn't let a subject teacher submit", async () => {
+    const { subjectTeacherToken, call } = await setup();
+
+    const res = await call(subjectTeacherToken, "submit");
+
+    expect(res.status).toBe(403);
   });
 });

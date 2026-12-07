@@ -650,6 +650,13 @@
           "status": {
             "$ref": "#/components/schemas/StudentStatus"
           },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -670,6 +677,7 @@
           "gender",
           "admissionDate",
           "status",
+          "deletedAt",
           "createdAt",
           "updatedAt"
         ]
@@ -810,6 +818,9 @@
           "status": {
             "$ref": "#/components/schemas/EnrollmentStatus"
           },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
           "enrolledAt": {
             "type": "string",
             "format": "date-time"
@@ -840,6 +851,7 @@
           "classId",
           "academicSessionId",
           "status",
+          "programme",
           "enrolledAt",
           "closedAt",
           "closedByUserId",
@@ -854,6 +866,14 @@
           "WITHDRAWN",
           "GRADUATED"
         ]
+      },
+      "Programme": {
+        "type": "string",
+        "enum": [
+          "ACADEMIC",
+          "MADRASSAH"
+        ],
+        "description": "Which report card: ACADEMIC (regular class) or MADRASSAH (Weekday Madrasa — the Islamiyyah sheet). A student can hold one enrollment, result and set of ratings per programme."
       },
       "EnrollmentWithRelations": {
         "allOf": [
@@ -896,6 +916,12 @@
           "order": {
             "type": "integer"
           },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ClassCategory"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -906,8 +932,23 @@
           "gradeName",
           "arm",
           "order",
+          "programme",
+          "category",
           "createdAt"
         ]
+      },
+      "ClassCategory": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "EARLY_YEARS",
+          "BASIC",
+          "SECONDARY",
+          null
+        ],
+        "description": "Early Years, Basic 1-5 or Secondary; null on a Weekday Islamiyyah group. EARLY_YEARS classes are reported on the star checklist, not CA/exam scores."
       },
       "AcademicSession": {
         "type": "object",
@@ -1011,6 +1052,20 @@
               "null"
             ]
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent's login email, from their User account"
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -1028,6 +1083,8 @@
           "phone",
           "alternatePhone",
           "address",
+          "email",
+          "deletedAt",
           "createdAt",
           "updatedAt"
         ]
@@ -1081,6 +1138,29 @@
             },
             "required": [
               "student"
+            ]
+          }
+        ]
+      },
+      "DeletedParent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Parent"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "deletedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "purgeAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "purgeAt"
             ]
           }
         ]
@@ -1274,6 +1354,10 @@
               "null"
             ]
           },
+          "hasHeadSignature": {
+            "type": "boolean",
+            "description": "Whether a head-of-school signature is uploaded. The image itself is GET /api/school/signature — kept out of this response because it can be megabytes."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -1289,8 +1373,431 @@
           "address",
           "contactEmail",
           "contactPhone",
+          "hasHeadSignature",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "HeadSignature": {
+        "type": "object",
+        "properties": {
+          "headSignature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The head of school's signature for report cards, as a data URL (data:image/png|jpeg|webp;base64,…), at most 2 MB decoded. Null until uploaded."
+          }
+        },
+        "required": [
+          "headSignature"
+        ]
+      },
+      "StudentIdCard": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "admissionNumber": {
+            "type": "string"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "otherNames": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "gender": {
+            "$ref": "#/components/schemas/Gender"
+          },
+          "dateOfBirth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "registeredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The student's admissionDate"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StudentStatus"
+          },
+          "class": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "cuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "academicSession": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "cuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "qrCode": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "issuedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "code",
+              "version",
+              "issuedAt"
+            ],
+            "description": "The active QR code — null until one is issued via POST /api/students/:id/qr-code/rotate"
+          },
+          "school": {
+            "$ref": "#/components/schemas/IdCardSchool"
+          }
+        },
+        "required": [
+          "id",
+          "admissionNumber",
+          "firstName",
+          "lastName",
+          "otherNames",
+          "fullName",
+          "gender",
+          "dateOfBirth",
+          "registeredAt",
+          "status",
+          "class",
+          "academicSession",
+          "qrCode",
+          "school"
+        ]
+      },
+      "IdCardSchool": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contactEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "contactPhone",
+          "contactEmail"
+        ]
+      },
+      "StaffIdCard": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "staffNumber": {
+            "type": "string"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "otherNames": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employmentDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "registeredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the staff record was created"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "school": {
+            "$ref": "#/components/schemas/IdCardSchool"
+          }
+        },
+        "required": [
+          "id",
+          "staffNumber",
+          "firstName",
+          "lastName",
+          "otherNames",
+          "fullName",
+          "department",
+          "roles",
+          "email",
+          "phone",
+          "employmentDate",
+          "registeredAt",
+          "isActive",
+          "school"
+        ]
+      },
+      "SubjectTemplate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "EARLY_YEARS",
+              "BASIC",
+              "SECONDARY",
+              null
+            ],
+            "description": "Which classes the template is for; null for a Weekday Islamiyyah template."
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubjectTemplateSubject"
+            },
+            "description": "Sorted by template order"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "category",
+          "subjects",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "SubjectTemplateSubject": {
+        "type": "object",
+        "properties": {
+          "subjectId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subjectId",
+          "optional",
+          "subject"
+        ]
+      },
+      "Subject": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/SubjectType"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "type",
+          "createdAt"
+        ]
+      },
+      "SubjectType": {
+        "type": "string",
+        "enum": [
+          "ACADEMIC",
+          "MADRASSAH"
+        ]
+      },
+      "SubjectTemplateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "EARLY_YEARS",
+              "BASIC",
+              "SECONDARY",
+              null
+            ],
+            "default": null
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "subjectId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "optional": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "subjectId"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "subjects"
         ]
       },
       "AdmissionEnquiry": {
@@ -1481,42 +1988,6 @@
         "required": [
           "student",
           "enrollment"
-        ]
-      },
-      "Subject": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "cuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string"
-          },
-          "type": {
-            "$ref": "#/components/schemas/SubjectType"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "code",
-          "type",
-          "createdAt"
-        ]
-      },
-      "SubjectType": {
-        "type": "string",
-        "enum": [
-          "ACADEMIC",
-          "MADRASSAH"
         ]
       },
       "ClassSubjectAssignment": {
@@ -2037,6 +2508,102 @@
           "computedAt"
         ]
       },
+      "ClassScoreSheet": {
+        "type": "object",
+        "properties": {
+          "classSubjectAssignmentId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "cuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "code",
+              "type"
+            ]
+          },
+          "programme": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Programme"
+              },
+              {
+                "description": "The report card this subject's marks count towards"
+              }
+            ]
+          },
+          "teacher": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "cuid"
+              },
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "firstName",
+              "lastName"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "NOT_STARTED",
+              "DRAFT",
+              "SUBMITTED"
+            ],
+            "description": "NOT_STARTED: no marks entered. DRAFT: the subject teacher is still working on it. SUBMITTED: handed to the form teacher for review."
+          },
+          "enteredCount": {
+            "type": "integer"
+          },
+          "expectedCount": {
+            "type": "integer",
+            "description": "Enrolled students × assessment components"
+          },
+          "submittedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "classSubjectAssignmentId",
+          "subject",
+          "programme",
+          "teacher",
+          "status",
+          "enteredCount",
+          "expectedCount",
+          "submittedAt"
+        ]
+      },
       "SubjectResultWithRelations": {
         "allOf": [
           {
@@ -2055,23 +2622,76 @@
                     "properties": {
                       "subject": {
                         "$ref": "#/components/schemas/Subject"
+                      },
+                      "class": {
+                        "$ref": "#/components/schemas/Class"
                       }
                     },
                     "required": [
-                      "subject"
+                      "subject",
+                      "class"
                     ]
                   }
                 ]
               },
               "term": {
                 "$ref": "#/components/schemas/Term"
+              },
+              "components": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SubjectResultComponent"
+                },
+                "description": "Sorted by order"
               }
             },
             "required": [
               "classSubjectAssignment",
-              "term"
+              "term",
+              "components"
             ]
           }
+        ]
+      },
+      "SubjectResultComponent": {
+        "type": "object",
+        "properties": {
+          "assessmentComponentId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AssessmentType"
+          },
+          "maxScore": {
+            "type": "string",
+            "description": "Decimal value, serialized as a string"
+          },
+          "rawScore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Decimal value, serialized as a string"
+          },
+          "order": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assessmentComponentId",
+          "code",
+          "name",
+          "type",
+          "maxScore",
+          "rawScore",
+          "order"
         ]
       },
       "Result": {
@@ -2095,6 +2715,9 @@
           },
           "status": {
             "$ref": "#/components/schemas/ResultStatus"
+          },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
           },
           "totalScore": {
             "type": [
@@ -2149,6 +2772,27 @@
               "null"
             ]
           },
+          "weightKg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Early Years report only"
+          },
+          "heightCm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Early Years report only"
+          },
+          "areasOfReinforcement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Early Years report only"
+          },
           "submittedByUserId": {
             "type": [
               "string",
@@ -2196,6 +2840,7 @@
           "enrollmentId",
           "termId",
           "status",
+          "programme",
           "totalScore",
           "averageScore",
           "position",
@@ -2204,6 +2849,9 @@
           "daysSchoolOpened",
           "classTeacherComment",
           "principalComment",
+          "weightKg",
+          "heightCm",
+          "areasOfReinforcement",
           "submittedByUserId",
           "submittedAt",
           "finalizedByUserId",
@@ -2221,153 +2869,51 @@
           "FINALIZED"
         ]
       },
-      "ResultWithRatings": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Result"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "ratings": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RatingWithTrait"
-                }
-              }
-            },
-            "required": [
-              "ratings"
-            ]
-          }
-        ]
-      },
-      "RatingWithTrait": {
+      "MyStudentResults": {
         "type": "object",
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "cuid"
-          },
-          "studentId": {
-            "type": "string",
-            "description": "cuid"
-          },
-          "termId": {
-            "type": "string",
-            "description": "cuid"
-          },
-          "value": {
-            "type": "integer"
-          },
-          "enteredByUserId": {
-            "type": "string",
-            "description": "cuid"
-          },
-          "enteredAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedByUserId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "cuid"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "trait": {
+          "student": {
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
                 "description": "cuid"
               },
-              "category": {
-                "$ref": "#/components/schemas/TraitCategory"
-              },
-              "name": {
+              "admissionNumber": {
                 "type": "string"
               },
-              "order": {
-                "type": "integer"
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "otherNames": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "id",
-              "category",
-              "name",
-              "order"
+              "admissionNumber",
+              "firstName",
+              "lastName",
+              "otherNames"
             ]
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultListItem"
+            }
           }
         },
         "required": [
-          "id",
-          "studentId",
-          "termId",
-          "value",
-          "enteredByUserId",
-          "enteredAt",
-          "updatedByUserId",
-          "updatedAt",
-          "trait"
+          "student",
+          "results"
         ]
-      },
-      "TraitCategory": {
-        "type": "string",
-        "enum": [
-          "AFFECTIVE",
-          "PSYCHOMOTOR"
-        ]
-      },
-      "PaymentRequiredError": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string",
-                "enum": [
-                  "PAYMENT_REQUIRED"
-                ]
-              },
-              "message": {
-                "type": "string"
-              },
-              "details": {
-                "type": "object",
-                "properties": {
-                  "outstandingKobo": {
-                    "type": "integer"
-                  },
-                  "feeObligationIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "outstandingKobo",
-                  "feeObligationIds"
-                ]
-              }
-            },
-            "required": [
-              "code",
-              "message",
-              "details"
-            ]
-          }
-        },
-        "required": [
-          "error"
-        ],
-        "description": "IMPORTANT — handle this status explicitly; an unhandled 402 renders as a generic error and defeats the point of this response. The result exists and is FINALIZED, but is withheld because the student has an outstanding fee balance for this term (or a session-wide, not-term-specific fee) — partial payment does not release it. Distinct from 404 (not published yet): a 404 here means check back later, a 402 means the parent has an action to take now. `details.outstandingKobo` and `details.feeObligationIds` are always present, so a client can render a \"pay outstanding balance\" call-to-action directly from this response, without a follow-up request."
       },
       "ResultListItem": {
         "anyOf": [
@@ -2438,6 +2984,9 @@
             "type": "string",
             "description": "cuid"
           },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
           "term": {
             "type": "object",
             "properties": {
@@ -2493,12 +3042,182 @@
         },
         "required": [
           "termId",
+          "programme",
           "term",
           "session",
           "status",
           "outstandingKobo",
           "feeObligationIds"
         ]
+      },
+      "ResultWithRatings": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Result"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ratings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RatingWithTrait"
+                }
+              }
+            },
+            "required": [
+              "ratings"
+            ]
+          }
+        ]
+      },
+      "RatingWithTrait": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "studentId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "termId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
+          "value": {
+            "type": "integer"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An EARLY_YEARS item's fill-in blanks, \"|\"-separated when there are several."
+          },
+          "enteredByUserId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "enteredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedByUserId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "cuid"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "trait": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "cuid"
+              },
+              "category": {
+                "$ref": "#/components/schemas/TraitCategory"
+              },
+              "name": {
+                "type": "string"
+              },
+              "section": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "order": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "category",
+              "name",
+              "section",
+              "order"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "studentId",
+          "termId",
+          "programme",
+          "value",
+          "note",
+          "enteredByUserId",
+          "enteredAt",
+          "updatedByUserId",
+          "updatedAt",
+          "trait"
+        ]
+      },
+      "TraitCategory": {
+        "type": "string",
+        "enum": [
+          "AFFECTIVE",
+          "PSYCHOMOTOR",
+          "EARLY_YEARS"
+        ],
+        "description": "EARLY_YEARS = the Creche/Early Years report checklist, rated 1-4 (the others are 1-5)."
+      },
+      "PaymentRequiredError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "PAYMENT_REQUIRED"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "properties": {
+                  "outstandingKobo": {
+                    "type": "integer"
+                  },
+                  "feeObligationIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "outstandingKobo",
+                  "feeObligationIds"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "IMPORTANT — handle this status explicitly; an unhandled 402 renders as a generic error and defeats the point of this response. The result exists and is FINALIZED, but is withheld because the student has an outstanding fee balance for this term (or a session-wide, not-term-specific fee) — partial payment does not release it. Distinct from 404 (not published yet): a 404 here means check back later, a 402 means the parent has an action to take now. `details.outstandingKobo` and `details.feeObligationIds` are always present, so a client can render a \"pay outstanding balance\" call-to-action directly from this response, without a follow-up request."
       },
       "ResultWithStudent": {
         "allOf": [
@@ -2516,6 +3235,144 @@
               "student"
             ]
           }
+        ]
+      },
+      "TermResultsSummary": {
+        "type": "object",
+        "properties": {
+          "termId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "draft": {
+                  "type": "integer"
+                },
+                "submitted": {
+                  "type": "integer",
+                  "description": "Awaiting release — what finalize-all would publish"
+                },
+                "finalized": {
+                  "type": "integer"
+                },
+                "classId": {
+                  "type": "string",
+                  "description": "cuid"
+                },
+                "gradeName": {
+                  "type": "string"
+                },
+                "arm": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "programme": {
+                  "$ref": "#/components/schemas/Programme"
+                }
+              },
+              "required": [
+                "draft",
+                "submitted",
+                "finalized",
+                "classId",
+                "gradeName",
+                "arm",
+                "programme"
+              ]
+            },
+            "description": "Only classes with results this term, in class order"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "draft": {
+                "type": "integer"
+              },
+              "submitted": {
+                "type": "integer",
+                "description": "Awaiting release — what finalize-all would publish"
+              },
+              "finalized": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "draft",
+              "submitted",
+              "finalized"
+            ]
+          }
+        },
+        "required": [
+          "termId",
+          "classes",
+          "totals"
+        ]
+      },
+      "FinalizeAllResult": {
+        "type": "object",
+        "properties": {
+          "finalized": {
+            "type": "integer"
+          },
+          "skippedDraft": {
+            "type": "integer",
+            "description": "DRAFT results left alone — not yet submitted"
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "resultId": {
+                  "type": "string",
+                  "description": "cuid"
+                },
+                "studentName": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "resultId",
+                "studentName",
+                "message"
+              ]
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "classId": {
+                  "type": "string",
+                  "description": "cuid"
+                },
+                "finalized": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "classId",
+                "finalized"
+              ]
+            }
+          }
+        },
+        "required": [
+          "finalized",
+          "skippedDraft",
+          "failed",
+          "classes"
         ]
       },
       "SessionResultWithSubjectAverages": {
@@ -2611,6 +3468,9 @@
           "status": {
             "$ref": "#/components/schemas/ResultStatus"
           },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
           "averageScore": {
             "type": [
               "string",
@@ -2655,12 +3515,53 @@
           "enrollmentId",
           "academicSessionId",
           "status",
+          "programme",
           "averageScore",
           "position",
           "outOf",
           "finalizedByUserId",
           "finalizedAt",
           "createdAt"
+        ]
+      },
+      "PrincipalCommentTemplate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "minAverage": {
+            "type": "string",
+            "description": "Decimal value, serialized as a string"
+          },
+          "maxAverage": {
+            "type": "string",
+            "description": "Decimal value, serialized as a string"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "minAverage",
+          "maxAverage",
+          "comment",
+          "order",
+          "createdAt",
+          "updatedAt"
         ]
       },
       "Trait": {
@@ -2680,6 +3581,13 @@
           "name": {
             "type": "string"
           },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heading an EARLY_YEARS item prints under (e.g. \"Literacy\"); null otherwise."
+          },
           "order": {
             "type": "integer"
           },
@@ -2697,6 +3605,7 @@
           "academicSessionId",
           "category",
           "name",
+          "section",
           "order",
           "isActive",
           "createdAt"
@@ -3064,6 +3973,29 @@
             "type": "integer",
             "description": "Amount in kobo (1/100 of a naira)"
           },
+          "programme": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Programme"
+              },
+              {
+                "description": "Only enrollments in this programme are billed (a Madrasa-only student never gets an ACADEMIC fee)."
+              }
+            ]
+          },
+          "audience": {
+            "$ref": "#/components/schemas/FeeAudience"
+          },
+          "gender": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Gender"
+              },
+              {
+                "description": "null = everyone. A gendered fee skips students whose gender isn't recorded."
+              }
+            ]
+          },
           "isActive": {
             "type": "boolean"
           },
@@ -3081,6 +4013,9 @@
           "academicSessionId",
           "termId",
           "amountKobo",
+          "programme",
+          "audience",
+          "gender",
           "isActive",
           "createdAt"
         ]
@@ -3094,6 +4029,15 @@
           "UNIFORM",
           "OTHER"
         ]
+      },
+      "FeeAudience": {
+        "type": "string",
+        "enum": [
+          "ALL",
+          "NEW_STUDENTS",
+          "RETURNING_STUDENTS"
+        ],
+        "description": "NEW_STUDENTS = no enrollment in the structure's programme in any earlier session (any status); RETURNING_STUDENTS = has one."
       },
       "FeeObligation": {
         "type": "object",
@@ -6207,6 +7151,62 @@
         }
       }
     },
+    "/api/students/deleted": {
+      "get": {
+        "summary": "List soft-deleted students, most recently deleted first. Restore one via POST /api/students/:id/restore.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Student"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students/status": {
       "patch": {
         "summary": "Bulk status update: { ids, status }, up to 500 at once. Partial success, not all-or-nothing — returns 200 with { updated: string[], failed: { id, message }[] } always; one bad id never blocks a graduation run for the rest of the class. Setting status to GRADUATED or WITHDRAWN also closes every currently-active enrollment each affected student holds — not just the current session's, since nothing has ever closed a stale one from a past session either. Setting status to INACTIVE does NOT close anything: it's a label only, exactly like PATCH /api/students/:id's own status field — it does not end enrollment, does not remove the student from a class roster or score sheet, and does not stop billing. WITHDRAWN is the status that does all of that. Setting status back to ACTIVE never reopens a closed enrollment either — re-enrollment is POST /api/students/:id/enrollments, a deliberate action that picks a specific class.",
@@ -6524,6 +7524,175 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Soft-delete a student created by mistake — never permanently removed. 409 if the student has any fee obligation, score, result, rating, madrassah or attendance record (the message lists which); set status WITHDRAWN for a student who actually left. Closes their active enrollment(s), unlinks every parent, and deactivates their login. Hidden from every student endpoint from then on; restore via POST /api/students/:id/restore.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/restore": {
+      "post": {
+        "summary": "Restore a soft-deleted student: reopens the enrollment(s) the delete closed and reactivates their login. Parents are not relinked — the STUDENT_DELETED audit entry records who they were; link them again via POST /api/parents/:id/children.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Student"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/students/{id}/reissue-credentials": {
@@ -6622,7 +7791,7 @@
     },
     "/api/students/{id}/enrollments": {
       "post": {
-        "summary": "Enroll a student in a class for an academic session",
+        "summary": "Enroll a student in a class for an academic session. In the same transaction, bills the student for every active fee structure in that session the new enrollment matches (class/grade/school-wide, programme, audience, gender) — same rules as generate-obligations, never duplicating one.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -6821,7 +7990,7 @@
     },
     "/api/students/{id}/transfer": {
       "post": {
-        "summary": "Move a student's current-session enrollment to a different class — in place, not a new enrollment: scores, subject results, and attendance already recorded stay exactly where they are (never repointed to the new class), and remain correctly counted because the compute path is scoped by student, not by one class. 400 if the target class is at a different grade level than the student's current one (e.g. JSS1 to JSS2) — this endpoint only covers arms of the same grade level (e.g. JSS1 A to JSS1 B); a cross-grade move is POST /api/students/:id/enrollments instead. No partial-term awareness: a result already FINALIZED before the move is re-ranked against its new class's cohort the next time that class is ranked, same as any other re-rank.",
+        "summary": "Move a student's current-session enrollment to a different class — in place, not a new enrollment: scores, subject results, and attendance already recorded stay exactly where they are (never repointed to the new class), and remain correctly counted because the compute path is scoped by student, not by one class. 400 if the target class is at a different grade level than the student's current one (e.g. JSS1 to JSS2) — this endpoint only covers arms of the same grade level (e.g. JSS1 A to JSS1 B); a cross-grade move is POST /api/students/:id/enrollments instead. No partial-term awareness: a result already FINALIZED before the move is re-ranked against its new class's cohort the next time that class is ranked, same as any other re-rank. Fees: bills any active fee structure the new class matches; obligations from the old class are left as they are.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -7228,6 +8397,62 @@
         }
       }
     },
+    "/api/parents/deleted": {
+      "get": {
+        "summary": "List soft-deleted parents still within the 30-day restore window, most recently deleted first. `purgeAt` is when each is permanently removed; restore one via POST /api/parents/:id/restore.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeletedParent"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/parents/{id}": {
       "get": {
         "summary": "Get one parent",
@@ -7373,6 +8598,165 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Parent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Soft-delete a parent: unlinks every child immediately, removes the PARENT role, revokes their sessions, and deactivates the account if PARENT was its only role (a staff-parent keeps their staff access). Hidden from every parent endpoint from then on, restorable via POST /api/parents/:id/restore, and permanently removed after 30 days.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/parents/{id}/restore": {
+      "post": {
+        "summary": "Restore a soft-deleted parent within the 30-day window: gives back the PARENT role and reactivates the account. Children are not relinked — link them again via POST /api/parents/:id/children.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -8480,6 +9864,796 @@
         }
       }
     },
+    "/api/school/signature": {
+      "get": {
+        "summary": "The head of school's signature image, for printing on report cards. Separate from GET /api/school (which only says hasHeadSignature) so ordinary page loads don't carry a multi-megabyte image.",
+        "description": "Roles: ADMIN, BURSAR, PARENT, STUDENT, TEACHER.",
+        "x-roles": [
+          "ADMIN",
+          "BURSAR",
+          "PARENT",
+          "STUDENT",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeadSignature"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Upload or replace the head of school's signature printed on report cards. `dataUrl` must be a base64 PNG, JPEG or WebP data URL whose image is at most 2 MB (this route alone accepts a body up to 3 MB); anything else is a 400 with a readable message. The audit log records that it was set, never the image.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dataUrl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dataUrl"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/School"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove the head of school's signature (headSignature becomes null)",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/School"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/id-cards/students": {
+      "get": {
+        "summary": "ID card data for every ACTIVE-enrolled student in a class (academicSessionId defaults to the current session), ordered by name — for printing a class's cards in one go. Same shape as GET /api/id-cards/students/:id.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "classId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "academicSessionId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudentIdCard"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/id-cards/students/{id}": {
+      "get": {
+        "summary": "Everything printed on a student's ID card: name, admission number, registration (admission) date, current-session class, active QR code, and the school header. Read-only — qrCode is null until one is issued via POST /api/students/:id/qr-code/rotate.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentIdCard"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/id-cards/staff": {
+      "get": {
+        "summary": "ID card data for every active staff member, ordered by name. Same shape as GET /api/id-cards/staff/:id.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffIdCard"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/id-cards/staff/{id}": {
+      "get": {
+        "summary": "Everything printed on a staff ID card: name, staff number, department, roles, employment date, registration date, and the school header.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffIdCard"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/subject-templates": {
+      "get": {
+        "summary": "List subject templates by name, each with its subjects in template order",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubjectTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a subject template. `subjects` array order becomes the template order. 400 for a blank name, a name already used by another template (case-insensitive), an unknown subjectId, or a subjectId listed twice.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubjectTemplateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/subject-templates/{id}": {
+      "patch": {
+        "summary": "Replace a subject template — full body, same rules as create; `subjects` replaces the whole list and its array order becomes the new template order.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubjectTemplateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a subject template. Class-subject assignments previously created from it are untouched.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admission-enquiries": {
       "post": {
         "summary": "Submit an admission enquiry (public)",
@@ -9511,7 +11685,7 @@
     },
     "/api/classes": {
       "post": {
-        "summary": "Create a class",
+        "summary": "Create a class. `programme: MADRASSAH` makes it a Weekday Madrasa group — its students get a separate Islamiyyah result alongside their regular class's. Fixed once created.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -9541,6 +11715,22 @@
                       "null"
                     ],
                     "minimum": 0
+                  },
+                  "programme": {
+                    "type": "string",
+                    "enum": [
+                      "ACADEMIC",
+                      "MADRASSAH"
+                    ],
+                    "default": "ACADEMIC"
+                  },
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "EARLY_YEARS",
+                      "BASIC",
+                      "SECONDARY"
+                    ]
                   }
                 },
                 "required": [
@@ -11780,7 +13970,7 @@
     },
     "/api/class-subject-assignments/{id}/scores/submit": {
       "post": {
-        "summary": "Submit a class-subject assignment's scores for a term, computing SubjectResults",
+        "summary": "Submit a class-subject assignment's scores for a term to the form teacher: computes SubjectResults and rebuilds the class's DRAFT report cards so the form teacher sees them. 409 once those report cards have been sent to the admin (the form teacher must withdraw them first) or published.",
         "description": "Roles: ADMIN, TEACHER. ADMIN, or the teacher assigned to this specific class-subject assignment.",
         "x-roles": [
           "ADMIN",
@@ -11880,13 +14070,245 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-subject-assignments/{id}/scores/return": {
+      "post": {
+        "summary": "Return a submitted subject sheet to its subject teacher: its scores and subject results go back to DRAFT (editable again, and off the report cards until resubmitted), and the class's DRAFT report cards are rebuilt. 400 if the sheet isn't submitted; 409 once the report cards it feeds have been sent to the admin or published. Returns the sheet as GET .../scores does.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the report card this subject's marks count towards: the class's form teacher for its own card; the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "termId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "termId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreSheet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/classes/{id}/score-sheets/{termId}": {
+      "get": {
+        "summary": "Every subject sheet feeding a class's report card for a term, with its teacher and status (NOT_STARTED / DRAFT / SUBMITTED). `programme` narrows to one card's subjects; omitted, all of them.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the requested card: that class's form teacher for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card) — not a subject teacher assigned to the class; a regular class's Islamiyyah subject teachers for its Islamiyyah card (programme=MADRASSAH), which the form teacher can't read.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "termId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ]
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClassScoreSheet"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
           }
         }
       }
     },
     "/api/students/{id}/scores": {
       "get": {
-        "summary": "Get a student's subject results",
+        "summary": "Get a student's submitted subject results. A PARENT or STUDENT caller only gets the ones on a published (FINALIZED) report card that isn't withheld for fees.",
         "description": "ADMIN, the student's linked parent, the student themself, or a teacher currently assigned to their class.",
         "security": [
           {
@@ -11970,7 +14392,7 @@
     },
     "/api/results/compute": {
       "post": {
-        "summary": "Compute/refresh DRAFT report-card results for a class/term from submitted subject results",
+        "summary": "Compute/refresh DRAFT report-card results for a class/term from submitted subject results — one result per report card. The subject decides the card: Islamiyyah subjects (type MADRASSAH) count only towards the Islamiyyah result (programme MADRASSAH), every other subject only towards the Western result (ACADEMIC); everything taught in a Madrasa group is Islamiyyah. A regular class with an Islamiyyah subject returns both cards' results, each with its own total, average and position.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -12057,9 +14479,87 @@
         }
       }
     },
+    "/api/results/me": {
+      "get": {
+        "summary": "Every published result for the caller in one request: a STUDENT's own, and a PARENT's for each linked child (both, for a user holding both roles), grouped per student and ordered by name, newest term first. FINALIZED results only — always, even for a staff-parent who'd otherwise see drafts — and a term withheld for unpaid fees appears as the same WithheldResultListItem (status: \"WITHHELD\") as GET /api/students/:id/results. Optional academicSessionId narrows to one session.",
+        "description": "Roles: PARENT, STUDENT.",
+        "x-roles": [
+          "PARENT",
+          "STUDENT"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "academicSessionId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyStudentResults"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/results/{studentId}/{termId}": {
       "get": {
-        "summary": "Get a student's report-card result for a term, with this term's affective/psychomotor ratings",
+        "summary": "Get a student's report-card result for a term, with this term's affective/psychomotor ratings. `programme` picks the card (default ACADEMIC; MADRASSAH for the Islamiyyah sheet) — the two are computed, ranked, rated and commented on separately.",
         "description": "ADMIN, the student's linked parent, the student themself, or a teacher currently assigned to their class. A PARENT or STUDENT caller only ever sees a FINALIZED result — DRAFT/SUBMITTED reads as 404 for them, the same as if compute had never run. IMPORTANT: for a PARENT/STUDENT caller, a FINALIZED result with an outstanding fee balance for this term (or a session-wide, not-term-specific fee) is withheld — see the 402 response below, not returned here as 200. Released via POST /results/:id/release-withholding.",
         "security": [
           {
@@ -12084,6 +14584,19 @@
             "required": true,
             "name": "termId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ],
+              "default": "ACADEMIC"
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
           }
         ],
         "responses": {
@@ -12252,8 +14765,8 @@
     },
     "/api/classes/{id}/results/{termId}": {
       "get": {
-        "summary": "List a class's report-card results for a term",
-        "description": "Roles: ADMIN, TEACHER. ADMIN, or that class's form teacher — not a subject teacher assigned to the class.",
+        "summary": "List a class's report-card results for a term, one card at a time: `programme` picks it (default: the class's own programme — a regular class's Western card). MADRASSAH on a regular class lists its Islamiyyah card, readable by the form teacher and by the class's Islamiyyah subject teachers.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the requested card: that class's form teacher for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card) — not a subject teacher assigned to the class; a regular class's Islamiyyah subject teachers for its Islamiyyah card (programme=MADRASSAH), which the form teacher can't read.",
         "x-roles": [
           "ADMIN",
           "TEACHER"
@@ -12281,6 +14794,18 @@
             "required": true,
             "name": "termId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ]
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
           }
         ],
         "responses": {
@@ -12347,9 +14872,187 @@
         }
       }
     },
+    "/api/results/term-summary": {
+      "get": {
+        "summary": "Per-class, per-card counts of a term's results by status (draft / submitted / finalized), for the whole-school release — a regular class with Islamiyyah subjects has one row per card, `programme` being the card's. The `programme` query narrows to ACADEMIC or MADRASSAH; omitted means both. 404 for an unknown term.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "termId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ]
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermResultsSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/results/finalize-all": {
+      "post": {
+        "summary": "Publish every SUBMITTED result for a term across all classes — or one class with `classId` (optionally one programme, i.e. one card), each exactly as POST /results/:id/finalize would — attendance snapshot, class ranking, a RESULT_FINALIZED audit row each. DRAFT results are never touched, only counted (skippedDraft). One failure doesn't stop the rest; failures are listed. Nothing submitted is a 200 with finalized: 0. 404 for an unknown term or class.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "termId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "programme": {
+                    "type": "string",
+                    "enum": [
+                      "ACADEMIC",
+                      "MADRASSAH"
+                    ]
+                  },
+                  "classId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "termId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalizeAllResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/results/{id}/finalize": {
       "post": {
-        "summary": "Finalize a report-card result, locking it except via override. Snapshots daysPresent/daysSchoolOpened at this moment (never recomputed later). Once every actively-enrolled student in this class+term is FINALIZED, this call also triggers the class-wide position/outOf pass (ranked strictly among FINALIZED peers, ties sharing a position) — see POST /classes/:id/results/:termId/rank for the admin escape hatch if a class never completes.",
+        "summary": "Publish a SUBMITTED report-card result (one the form teacher sent for review — a DRAFT is a 400), locking it except via override. An empty principalComment is filled from the comment bank for the card's average (GET /principal-comment-templates). Snapshots daysPresent/daysSchoolOpened at this moment (never recomputed later). Once every actively-enrolled student in this class+term is FINALIZED, this call also triggers the class-wide position/outOf pass (ranked strictly among FINALIZED peers, ties sharing a position) — see POST /classes/:id/results/:termId/rank for the admin escape hatch if a class never completes.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -12434,6 +15137,176 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/results/{id}/submit": {
+      "post": {
+        "summary": "Form teacher submits a DRAFT result for an admin to publish (DRAFT -> SUBMITTED). Publishing stays ADMIN-only (POST /results/:id/finalize, which accepts DRAFT or SUBMITTED). While SUBMITTED, comments and ratings are locked as for a published result. 400 if it isn't DRAFT.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the result's card: the form teacher of the result's class for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/results/{id}/return-to-draft": {
+      "post": {
+        "summary": "Take a SUBMITTED result back to DRAFT so its remarks/ratings can be changed — the form teacher fixing a mistake, or an admin sending it back. 400 if it isn't SUBMITTED (a published result needs the override endpoint).",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the result's card: the form teacher of the result's class for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
                 }
               }
             }
@@ -12760,7 +15633,7 @@
     },
     "/api/session-results/compute": {
       "post": {
-        "summary": "Roll up a class's students' FINALIZED term results into per-session results, per subject then overall — averaged or carried-forward per GradingScale.sessionAverageMethod. A student with only some terms FINALIZED is averaged over those, never counting a missing term as zero. Purely derived, so every row this produces is immediately FINALIZED — there's no separate finalize step.",
+        "summary": "Roll up a class's students' FINALIZED term results into per-session results, per subject then overall — averaged or carried-forward per GradingScale.sessionAverageMethod. A student with only some terms FINALIZED is averaged over those, never counting a missing term as zero. Purely derived, so every row this produces is immediately FINALIZED — there's no separate finalize step. Scoped to the class's programme, like POST /results/compute.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -12849,7 +15722,7 @@
     },
     "/api/session-results/{studentId}/{academicSessionId}": {
       "get": {
-        "summary": "Get a student's session-level rollup result, with its per-subject averages",
+        "summary": "Get a student's session-level rollup result, with its per-subject averages. `programme` picks the card, as for GET /results/:studentId/:termId.",
         "description": "ADMIN, the student's linked parent, the student themself, or a teacher currently assigned to their class. Same finalized-only visibility and fee-withholding rules as GET /results/:studentId/:termId, checked session-wide (any outstanding obligation anywhere in the session withholds this) rather than against one term — see the 402 response below. Release is per-term only; a term's release does not affect this session-wide check.",
         "security": [
           {
@@ -12874,6 +15747,19 @@
             "required": true,
             "name": "academicSessionId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ],
+              "default": "ACADEMIC"
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
           }
         ],
         "responses": {
@@ -12950,7 +15836,7 @@
     "/api/results/{id}/class-teacher-comment": {
       "patch": {
         "summary": "Write the class/form teacher's comment on a DRAFT result — not an override, no ResultOverride row",
-        "description": "Roles: ADMIN, TEACHER. ADMIN, or that class's form teacher — not a subject teacher assigned to the class.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the result's card: the form teacher of the result's class for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
         "x-roles": [
           "ADMIN",
           "TEACHER"
@@ -12985,6 +15871,126 @@
                 "required": [
                   "comment"
                 ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/results/{id}/early-years": {
+      "patch": {
+        "summary": "Write the Early Years (Creche) report's weightKg, heightCm and areasOfReinforcement on a DRAFT result. Omitted fields are left alone, null clears one; at least one is required. Same who/when rules as the class-teacher comment: the form teacher of the result's class or ADMIN, DRAFT only.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the result's card: the form teacher of the result's class for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "weightKg": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "exclusiveMinimum": 0,
+                    "maximum": 999.99
+                  },
+                  "heightCm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "exclusiveMinimum": 0,
+                    "maximum": 9999.9
+                  },
+                  "areasOfReinforcement": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                }
               }
             }
           }
@@ -13152,6 +16158,365 @@
         }
       }
     },
+    "/api/principal-comment-templates": {
+      "get": {
+        "summary": "List the head of school's predefined comments, each for a range of report-card averages (inclusive). Every template covering a card's average is a suggestion; the first by `order` fills an empty principalComment when the card is published. An Early Years card has no average score, so it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PrincipalCommentTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a predefined head-of-school comment for a range of averages",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "minAverage": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "maxAverage": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "order": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "minAverage",
+                  "maxAverage",
+                  "comment"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalCommentTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/principal-comment-templates/{id}": {
+      "patch": {
+        "summary": "Edit a predefined head-of-school comment. 400 if the merged range has maxAverage below minAverage",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "minAverage": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "maxAverage": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "order": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalCommentTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a predefined head-of-school comment. Comments already on report cards are untouched",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/academic-sessions/{id}/traits": {
       "post": {
         "summary": "Create an affective or psychomotor trait (e.g. Punctuality, Handwriting) for an academic session",
@@ -13185,11 +16550,19 @@
                     "type": "string",
                     "enum": [
                       "AFFECTIVE",
-                      "PSYCHOMOTOR"
+                      "PSYCHOMOTOR",
+                      "EARLY_YEARS"
                     ]
                   },
                   "name": {
                     "type": "string",
+                    "minLength": 1
+                  },
+                  "section": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1
                   },
                   "order": {
@@ -13402,11 +16775,19 @@
                     "type": "string",
                     "enum": [
                       "AFFECTIVE",
-                      "PSYCHOMOTOR"
+                      "PSYCHOMOTOR",
+                      "EARLY_YEARS"
                     ]
                   },
                   "name": {
                     "type": "string",
+                    "minLength": 1
+                  },
+                  "section": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1
                   },
                   "order": {
@@ -13638,8 +17019,8 @@
     },
     "/api/classes/{id}/results/{termId}/ratings": {
       "put": {
-        "summary": "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole batch if any targeted student's result is no longer DRAFT. Appear on the result read once written.",
-        "description": "Roles: ADMIN, TEACHER. ADMIN, or that class's form teacher — not a subject teacher assigned to the class.",
+        "summary": "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. Ratings belong to one report card: `programme` picks it (default: the class's own programme). MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise).",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card (programme=MADRASSAH).",
         "x-roles": [
           "ADMIN",
           "TEACHER"
@@ -13667,6 +17048,18 @@
             "required": true,
             "name": "termId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ]
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
           }
         ],
         "requestBody": {
@@ -13692,6 +17085,13 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 5
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 100
                         }
                       },
                       "required": [
@@ -14572,7 +17972,7 @@
     },
     "/api/fee-structures": {
       "post": {
-        "summary": "Create a fee structure. Targets exactly one of classId (a specific class), gradeName (every class at that grade level, e.g. \"JSS1\" — resolved fresh each time obligations are generated, not baked in here, so a class added later is still covered), or neither (school-wide). 400 if both classId and gradeName are set.",
+        "summary": "Create a fee structure. Targets exactly one of classId (a specific class), gradeName (every class at that grade level, e.g. \"JSS1\" — resolved fresh each time obligations are generated, not baked in here, so a class added later is still covered), or neither (school-wide). 400 if both classId and gradeName are set. `programme` (default ACADEMIC), `audience` (default ALL) and `gender` (default everyone) narrow who is billed; a targeted class/grade must be in `programme` (400).",
         "description": "Roles: ADMIN, BURSAR.",
         "x-roles": [
           "ADMIN",
@@ -14622,6 +18022,30 @@
                   "amountKobo": {
                     "type": "integer",
                     "exclusiveMinimum": 0
+                  },
+                  "programme": {
+                    "type": "string",
+                    "enum": [
+                      "ACADEMIC",
+                      "MADRASSAH"
+                    ],
+                    "default": "ACADEMIC"
+                  },
+                  "audience": {
+                    "type": "string",
+                    "enum": [
+                      "ALL",
+                      "NEW_STUDENTS",
+                      "RETURNING_STUDENTS"
+                    ],
+                    "default": "ALL"
+                  },
+                  "gender": {
+                    "type": "string",
+                    "enum": [
+                      "MALE",
+                      "FEMALE"
+                    ]
                   }
                 },
                 "required": [
@@ -14762,7 +18186,7 @@
     },
     "/api/fee-structures/{id}": {
       "patch": {
-        "summary": "Edit a fee structure's name, amount, or targeting (classId/gradeName — see the create route's own summary for the targeting rules; 400 if the edit would leave both set, whether both are set in this same request or one is set here and the other is already on the row from before). Never retroactively alters obligations already generated from it — only the next generate-obligations run sees the new amount or targeting.",
+        "summary": "Edit a fee structure's name, amount, or targeting (classId/gradeName — see the create route's own summary for the targeting rules; 400 if the edit would leave both set, whether both are set in this same request or one is set here and the other is already on the row from before). Never retroactively alters obligations already generated from it — only the next generate-obligations run sees the new amount or targeting. 409 if it would change programme, audience or gender after the structure has already billed someone — create a new structure instead, since the existing obligations can't be reconciled.",
         "description": "Roles: ADMIN, BURSAR.",
         "x-roles": [
           "ADMIN",
@@ -14811,6 +18235,32 @@
                   "amountKobo": {
                     "type": "integer",
                     "exclusiveMinimum": 0
+                  },
+                  "programme": {
+                    "type": "string",
+                    "enum": [
+                      "ACADEMIC",
+                      "MADRASSAH"
+                    ]
+                  },
+                  "audience": {
+                    "type": "string",
+                    "enum": [
+                      "ALL",
+                      "NEW_STUDENTS",
+                      "RETURNING_STUDENTS"
+                    ]
+                  },
+                  "gender": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "MALE",
+                      "FEMALE",
+                      null
+                    ]
                   }
                 }
               }
@@ -14871,6 +18321,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
                 }
               }
             }
@@ -14966,7 +18426,7 @@
     },
     "/api/fee-structures/{id}/generate-obligations": {
       "post": {
-        "summary": "Generate a fee obligation for every actively-enrolled student matching this fee structure's scope — a specific class, every class at a grade level, or school-wide (see POST /api/fee-structures). Targeting is resolved fresh on every call against the live Class table, not fixed at the structure's creation time — a class added to a targeted grade level after the structure existed is still covered the next time this runs.",
+        "summary": "Generate a fee obligation for every actively-enrolled student matching this fee structure's scope — a specific class, every class at a grade level, or school-wide (see POST /api/fee-structures). Targeting is resolved fresh on every call against the live Class table, not fixed at the structure's creation time — a class added to a targeted grade level after the structure existed is still covered the next time this runs. Also filtered by the structure's programme, audience (new vs returning) and gender. Idempotent — students already billed for it are skipped. 400 if no student matches.",
         "description": "Roles: ADMIN, BURSAR.",
         "x-roles": [
           "ADMIN",

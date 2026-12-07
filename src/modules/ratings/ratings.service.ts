@@ -1,7 +1,12 @@
-import { Prisma } from "../../../generated/prisma/index.js";
+import { Prisma, type Programme } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
-import type { BulkUpsertRatingsBody, CreateTraitBody, UpdateTraitBody } from "./ratings.schemas.js";
+import {
+  type BulkUpsertRatingsBody,
+  type CreateTraitBody,
+  EARLY_YEARS_MAX_RATING,
+  type UpdateTraitBody,
+} from "./ratings.schemas.js";
 
 function isUniqueConstraintError(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
@@ -78,11 +83,13 @@ async function lockResultsForUpdate(
   tx: Prisma.TransactionClient,
   studentIds: string[],
   termId: string,
+  programme: Programme,
 ): Promise<LockedResult[]> {
   return tx.$queryRaw<LockedResult[]>`
     SELECT "studentId", "status"
     FROM "Result"
     WHERE "studentId" IN (${Prisma.join(studentIds)}) AND "termId" = ${termId}
+      AND "programme" = ${programme}::"Programme"
     FOR UPDATE
   `;
 }
@@ -93,11 +100,18 @@ async function lockResultsForUpdate(
 /// DRAFT (SUBMITTED or FINALIZED) rejects the WHOLE batch, re-checked at
 /// write time inside the same transaction that locks those Result rows —
 /// not just at this pre-check read.
+///
+/// Ratings belong to one report card (`programme`, defaulting to the
+/// class's own): a regular class's form teacher rates the Western card and
+/// its Islamiyyah subject teachers rate the Islamiyyah card (a Madrasa
+/// group's form teacher rates that group's), independently of each other,
+/// and only that card's Result gates the write.
 export async function bulkUpsertRatings(
   classId: string,
   termId: string,
   actorUserId: string,
   input: BulkUpsertRatingsBody,
+  card?: Programme,
 ) {
   const klass = await prisma.class.findUnique({ where: { id: classId } });
   if (!klass) {
@@ -106,6 +120,10 @@ export async function bulkUpsertRatings(
   const term = await prisma.term.findUnique({ where: { id: termId } });
   if (!term) {
     throw AppError.notFound("Term not found");
+  }
+  const programme = card ?? klass.programme;
+  if (klass.programme === "MADRASSAH" && programme !== "MADRASSAH") {
+    throw AppError.badRequest("A Weekday Islamiyyah group only has an Islamiyyah result to rate");
   }
 
   const traitIds = [...new Set(input.entries.map((e) => e.traitId))];
@@ -131,13 +149,18 @@ export async function bulkUpsertRatings(
     if (!trait.isActive) {
       throw AppError.badRequest(`Trait ${entry.traitId} has been deactivated and can no longer be rated against`);
     }
+    if (trait.category === "EARLY_YEARS" && entry.value > EARLY_YEARS_MAX_RATING) {
+      throw AppError.badRequest(
+        `"${trait.name}" is an Early Years checklist item, rated 1 to ${EARLY_YEARS_MAX_RATING} stars — ${entry.value} is out of range`,
+      );
+    }
     if (!enrolledStudentIds.has(entry.studentId)) {
       throw AppError.badRequest(`Student ${entry.studentId} is not actively enrolled in this class/session`);
     }
   }
 
   return prisma.$transaction(async (tx) => {
-    const lockedResults = await lockResultsForUpdate(tx, studentIds, termId);
+    const lockedResults = await lockResultsForUpdate(tx, studentIds, termId, programme);
     const nonDraft = lockedResults.filter((r) => r.status !== "DRAFT");
     if (nonDraft.length > 0) {
       throw AppError.conflict(
@@ -149,6 +172,7 @@ export async function bulkUpsertRatings(
     const existing = await tx.rating.findMany({
       where: {
         termId,
+        programme,
         OR: input.entries.map((e) => ({ studentId: e.studentId, traitId: e.traitId })),
       },
       select: { studentId: true, traitId: true },
@@ -164,7 +188,9 @@ export async function bulkUpsertRatings(
           studentId: entry.studentId,
           termId,
           traitId: entry.traitId,
+          programme,
           value: entry.value,
+          note: entry.note ?? null,
           enteredByUserId: actorUserId,
         })),
         skipDuplicates: true,
@@ -172,13 +198,17 @@ export async function bulkUpsertRatings(
     }
     for (const entry of toUpdate) {
       await tx.rating.updateMany({
-        where: { studentId: entry.studentId, termId, traitId: entry.traitId },
-        data: { value: entry.value, updatedByUserId: actorUserId },
+        where: { studentId: entry.studentId, termId, traitId: entry.traitId, programme },
+        data: {
+          value: entry.value,
+          ...(entry.note !== undefined ? { note: entry.note } : {}),
+          updatedByUserId: actorUserId,
+        },
       });
     }
 
     return tx.rating.findMany({
-      where: { termId, studentId: { in: studentIds }, traitId: { in: traitIds } },
+      where: { termId, programme, studentId: { in: studentIds }, traitId: { in: traitIds } },
       include: { trait: true },
     });
   });

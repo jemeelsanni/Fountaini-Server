@@ -1,4 +1,11 @@
-import { Prisma, type Result, type SessionAverageMethod } from "../../../generated/prisma/index.js";
+import {
+  type Enrollment,
+  Prisma,
+  type Programme,
+  type Result,
+  type ResultStatus,
+  type SessionAverageMethod,
+} from "../../../generated/prisma/index.js";
 import { resolveStudentAccessLevel } from "../../authorization/scopeResolvers.js";
 import type { Principal } from "../../authorization/types.js";
 import { logger } from "../../config/logger.js";
@@ -7,7 +14,16 @@ import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { writeAuditLog } from "../audit/audit.service.js";
 import { withBalance } from "../fees/fees.service.js";
-import type { ComputeResultsBody, ComputeSessionResultsBody, OverrideResultBody } from "./results.schemas.js";
+import { commentBankAverage, pickPrincipalComment } from "./principalComments.js";
+import { cardsForClass, enrollmentsForCard, subjectCardWhere } from "./reportCards.js";
+import type {
+  ComputeResultsBody,
+  ComputeSessionResultsBody,
+  FinalizeAllBody,
+  OverrideResultBody,
+  TermSummaryQuery,
+  WriteEarlyYearsBody,
+} from "./results.schemas.js";
 
 // ---------------------------------------------------------------------------
 // Fee withholding (Feature D)
@@ -110,6 +126,13 @@ function throwWithheld(info: Withholding): never {
 /// only assigned among students who have at least one submitted subject.
 /// Already-FINALIZED results are never touched by a recompute — they're
 /// immutable except via overrideResult().
+///
+/// One pass per report card the class owns (see cardsForClass): a regular
+/// class with Islamiyyah subjects computes each student's Western result
+/// from their Western subjects and, separately, their Islamiyyah result
+/// from their Islamiyyah subjects — each with its own total, average and
+/// position, so the two cards never blend. Which card a subject counts
+/// towards is decided by the subject (subjectCardWhere), not the class.
 export async function computeResultsForClass(input: ComputeResultsBody) {
   const term = await prisma.term.findUnique({ where: { id: input.termId } });
   if (!term) {
@@ -128,6 +151,21 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
     throw AppError.badRequest("No students are actively enrolled in this class for this session");
   }
 
+  const results: Result[] = [];
+  for (const programme of await cardsForClass(prisma, klass, term.academicSessionId)) {
+    const cardEnrollments = await enrollmentsForCard(prisma, klass, programme, enrollments, term.academicSessionId);
+    if (cardEnrollments.length > 0) {
+      results.push(...(await computeCardForClass(cardEnrollments, term, programme)));
+    }
+  }
+  return results;
+}
+
+async function computeCardForClass(
+  enrollments: Enrollment[],
+  term: { id: string; academicSessionId: string },
+  programme: Programme,
+) {
   const studentIds = enrollments.map((e) => e.studentId);
 
   // Scoped by studentId + termId, not by "this class's own assignment ids"
@@ -145,9 +183,9 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
   const subjectResults = await prisma.subjectResult.findMany({
     where: {
       studentId: { in: studentIds },
-      termId: input.termId,
+      termId: term.id,
       status: "SUBMITTED",
-      classSubjectAssignment: { academicSessionId: term.academicSessionId },
+      classSubjectAssignment: { academicSessionId: term.academicSessionId, ...subjectCardWhere(programme) },
     },
   });
 
@@ -182,7 +220,7 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
   // merely trying to remember to check.
   await prisma.$transaction(async (tx) => {
     const existingResults = await tx.result.findMany({
-      where: { studentId: { in: studentIds }, termId: input.termId },
+      where: { studentId: { in: studentIds }, termId: term.id, programme },
       select: { studentId: true },
     });
     const existingStudentIds = new Set(existingResults.map((r) => r.studentId));
@@ -195,7 +233,8 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
         data: toCreate.map((c) => ({
           studentId: c.enrollment.studentId,
           enrollmentId: c.enrollment.id,
-          termId: input.termId,
+          termId: term.id,
+          programme,
           status: "DRAFT" as const,
           totalScore: c.totalScore,
           averageScore: c.averageScore,
@@ -212,7 +251,12 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
 
     for (const c of toUpdate) {
       await tx.result.updateMany({
-        where: { studentId: c.enrollment.studentId, termId: input.termId, status: { not: "FINALIZED" } },
+        where: {
+          studentId: c.enrollment.studentId,
+          termId: term.id,
+          programme,
+          status: { not: "FINALIZED" },
+        },
         data: {
           totalScore: c.totalScore,
           averageScore: c.averageScore,
@@ -223,7 +267,7 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
     }
   });
 
-  return prisma.result.findMany({ where: { studentId: { in: studentIds }, termId: input.termId } });
+  return prisma.result.findMany({ where: { studentId: { in: studentIds }, termId: term.id, programme } });
 }
 
 /// The finalized-only filter below is deliberately not an authorization
@@ -235,8 +279,15 @@ export async function computeResultsForClass(input: ComputeResultsBody) {
 /// their visible set, which reads as the same 404 as asking before compute
 /// ever ran. FULL access (ADMIN, or a TEACHER assigned to this student's
 /// class) sees every status.
-export async function getResultForStudentTerm(studentId: string, termId: string, principal: Principal) {
-  const result = await prisma.result.findUnique({ where: { studentId_termId: { studentId, termId } } });
+export async function getResultForStudentTerm(
+  studentId: string,
+  termId: string,
+  programme: Programme,
+  principal: Principal,
+) {
+  const result = await prisma.result.findUnique({
+    where: { studentId_termId_programme: { studentId, termId, programme } },
+  });
   if (!result) {
     throw AppError.notFound("No result found for this student/term");
   }
@@ -258,8 +309,8 @@ export async function getResultForStudentTerm(studentId: string, termId: string,
   }
 
   const ratings = await prisma.rating.findMany({
-    where: { studentId, termId },
-    include: { trait: { select: { id: true, category: true, name: true, order: true } } },
+    where: { studentId, termId, programme },
+    include: { trait: { select: { id: true, category: true, name: true, section: true, order: true } } },
     orderBy: [{ trait: { category: "asc" } }, { trait: { order: "asc" } }],
   });
 
@@ -275,8 +326,47 @@ export async function listResultsForStudent(
   academicSessionId: string | undefined,
   principal: Principal,
 ) {
-  const accessLevel = await resolveStudentAccessLevel(principal, studentId);
+  return listResultsForStudentAtLevel(studentId, academicSessionId, await resolveStudentAccessLevel(principal, studentId));
+}
 
+/// The report cards a RESTRICTED caller (parent or student) may see subject
+/// marks for: published, and not withheld for unpaid fees — the same two
+/// rules getResultForStudentTerm applies to the card itself. Keys are
+/// `${termId}:${programme}`. Used by GET /students/:id/scores so a subject
+/// teacher's submitted marks don't reach a family before the admin
+/// publishes the card they sit on.
+export async function publishedCardKeysForStudent(studentId: string): Promise<Set<string>> {
+  const finalized = await prisma.result.findMany({
+    where: { studentId, status: "FINALIZED" },
+    select: {
+      termId: true,
+      programme: true,
+      feeWithholdingReleased: true,
+      term: { select: { academicSessionId: true } },
+    },
+  });
+  const withholdingMap = await buildWithholdingMap(
+    studentId,
+    finalized
+      .filter((r) => !r.feeWithholdingReleased)
+      .map((r) => ({ id: r.termId, academicSessionId: r.term.academicSessionId })),
+  );
+  return new Set(
+    finalized
+      .filter((r) => r.feeWithholdingReleased || !withholdingMap.has(r.termId))
+      .map((r) => `${r.termId}:${r.programme}`),
+  );
+}
+
+/// The body of listResultsForStudent with the access level passed in
+/// rather than resolved from a principal — so listMyResults can pin it to
+/// RESTRICTED (published-only, withholding applied) even for a caller who'd
+/// otherwise resolve to FULL, e.g. a staff-parent teaching their own child.
+async function listResultsForStudentAtLevel(
+  studentId: string,
+  academicSessionId: string | undefined,
+  accessLevel: "FULL" | "RESTRICTED" | null,
+) {
   const results = await prisma.result.findMany({
     where: {
       studentId,
@@ -319,6 +409,9 @@ export async function listResultsForStudent(
     if (withholding) {
       return {
         termId: result.termId,
+        // A student with both cards gets two rows per term — the marker
+        // keeps the programme so they stay distinguishable.
+        programme: result.programme,
         term: termSummary,
         session: term.academicSession,
         status: "WITHHELD" as const,
@@ -330,9 +423,50 @@ export async function listResultsForStudent(
   });
 }
 
-export function listResultsForClass(classId: string, termId: string) {
+/// GET /api/results/me — every published result the caller is entitled to,
+/// in one request: a STUDENT's own, and a PARENT's for every linked child
+/// (a user holding both gets both). Always RESTRICTED, whatever else the
+/// caller holds: FINALIZED results only, and a term withheld for unpaid
+/// fees comes back as the same WITHHELD marker GET /students/:id/results
+/// uses. Grouped per student, children ordered by name.
+export async function listMyResults(principal: Principal, academicSessionId: string | undefined) {
+  const studentIds = new Set<string>();
+  if (principal.roles.has("STUDENT") && principal.studentId) {
+    studentIds.add(principal.studentId);
+  }
+  if (principal.roles.has("PARENT") && principal.parentId) {
+    const links = await prisma.studentParent.findMany({
+      where: { parentId: principal.parentId },
+      select: { studentId: true },
+    });
+    for (const link of links) {
+      studentIds.add(link.studentId);
+    }
+  }
+
+  const students = await prisma.student.findMany({
+    where: { id: { in: [...studentIds] }, deletedAt: null },
+    select: { id: true, admissionNumber: true, firstName: true, lastName: true, otherNames: true },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+  });
+  return Promise.all(
+    students.map(async (student) => ({
+      student,
+      results: await listResultsForStudentAtLevel(student.id, academicSessionId, "RESTRICTED"),
+    })),
+  );
+}
+
+/// One card's results for the class — the class's own programme by
+/// default (a regular class's Western card, a Madrasa group's Islamiyyah
+/// one), or `programme` to pick a regular class's Islamiyyah card.
+export async function listResultsForClass(classId: string, termId: string, programme?: Programme) {
+  const klass = await prisma.class.findUnique({ where: { id: classId }, select: { programme: true } });
+  if (!klass) {
+    throw AppError.notFound("Class not found");
+  }
   return prisma.result.findMany({
-    where: { termId, enrollment: { classId } },
+    where: { termId, enrollment: { classId }, programme: programme ?? klass.programme },
     include: { student: true },
     orderBy: [{ position: "asc" }],
   });
@@ -360,12 +494,20 @@ export function listResultsForClass(classId: string, termId: string) {
 /// directly would (two classes each closing their own session on the same
 /// day are two different records for two different students, not two
 /// records for the same one).
+///
+/// Also scoped to a programme — the programme of the class the result
+/// belongs to, not the card's: Madrasa days are taken in the Madrasa
+/// group's own sessions and belong on that group's Islamiyyah card only,
+/// not added to the regular class's school days (or vice versa), while a
+/// regular class's Islamiyyah card shows the same school days as its
+/// Western card — the student sat both in the same school days.
 async function computeAttendanceSnapshot(
   studentId: string,
   termId: string,
+  programme: Programme,
 ): Promise<{ daysPresent: number; daysSchoolOpened: number }> {
   const records = await prisma.attendanceRecord.findMany({
-    where: { studentId, attendanceSession: { termId, status: "CLOSED" } },
+    where: { studentId, attendanceSession: { termId, status: "CLOSED", class: { programme } } },
     select: { status: true },
   });
   const daysSchoolOpened = records.length;
@@ -374,23 +516,29 @@ async function computeAttendanceSnapshot(
 }
 
 /// "Every actively-enrolled student in this class+term already has a
-/// FINALIZED result" — the gate for the automatic position-fill pass.
-/// Deliberately absolute: a class with one student whose data is
-/// permanently incomplete never satisfies this, which is why the admin
-/// escape hatch (rankClassResults) exists as an unconditional alternative.
+/// FINALIZED result" on this card — the gate for the automatic
+/// position-fill pass. Deliberately absolute: a class with one student
+/// whose data is permanently incomplete never satisfies this, which is why
+/// the admin escape hatch (rankClassResults) exists as an unconditional
+/// alternative. For a regular class's Islamiyyah card, "every student" is
+/// every student the compute gave that card to (see enrollmentsForCard) —
+/// a student whose Islamiyyah card belongs to their Madrasa group has none
+/// here and isn't waited for.
 async function isClassFullyFinalized(
   tx: Prisma.TransactionClient,
-  classId: string,
+  klass: { id: string; programme: Programme },
   termId: string,
   academicSessionId: string,
+  programme: Programme,
 ): Promise<boolean> {
-  const [enrollmentCount, finalizedCount] = await Promise.all([
-    tx.enrollment.count({ where: { classId, academicSessionId, status: "ACTIVE" } }),
-    tx.result.count({
-      where: { termId, status: "FINALIZED", enrollment: { classId, academicSessionId, status: "ACTIVE" } },
-    }),
+  const inClass = { classId: klass.id, academicSessionId, status: "ACTIVE" as const };
+  const [expected, finalizedCount] = await Promise.all([
+    programme === klass.programme
+      ? tx.enrollment.count({ where: inClass })
+      : tx.result.count({ where: { termId, programme, enrollment: inClass } }),
+    tx.result.count({ where: { termId, programme, status: "FINALIZED", enrollment: inClass } }),
   ]);
-  return enrollmentCount > 0 && enrollmentCount === finalizedCount;
+  return expected > 0 && expected === finalizedCount;
 }
 
 /// Ranks whatever's currently FINALIZED for this class+term, strictly among
@@ -406,13 +554,16 @@ async function isClassFullyFinalized(
 /// rather than re-queried, the "after" half). Callers that need to know
 /// exactly what changed, not just "ranking ran," use this instead of
 /// guessing it from a separate read.
+///
+/// Per card: a class's Western and Islamiyyah results are ranked separately.
 async function rankFinalizedResults(
   tx: Prisma.TransactionClient,
   classId: string,
   termId: string,
+  programme: Programme,
 ): Promise<Array<{ before: { id: string; position: number | null; outOf: number | null }; after: Result }>> {
   const finalized = await tx.result.findMany({
-    where: { termId, status: "FINALIZED", enrollment: { classId }, averageScore: { not: null } },
+    where: { termId, programme, status: "FINALIZED", enrollment: { classId }, averageScore: { not: null } },
     select: { id: true, averageScore: true, position: true, outOf: true },
     orderBy: { averageScore: "desc" },
   });
@@ -437,29 +588,67 @@ async function rankFinalizedResults(
 /// pg_advisory_xact_lock pattern already used for AcademicSession/Term
 /// "current" switching (academic-structure.service.ts), keyed the same
 /// two-argument way (a fixed name hash + a hash of the varying key).
-async function withPositionFillLock<T>(classId: string, termId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function withPositionFillLock<T>(
+  classId: string,
+  termId: string,
+  programme: Programme,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('result_position_fill'), hashtext(${`${classId}:${termId}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('result_position_fill'), hashtext(${`${classId}:${termId}:${programme}`}))`;
     return fn(tx);
   });
 }
 
+/// Publishing is the last of three hand-offs: subject teacher → form
+/// teacher (scores submitted), form teacher → admin (result SUBMITTED),
+/// admin → families (FINALIZED). Only a SUBMITTED result can be published;
+/// a DRAFT is still with its form teacher.
 export async function finalizeResult(id: string, actorUserId: string) {
+  const outcome = await finalizeResultIfStatus(id, actorUserId, ["SUBMITTED"]);
+  if ("statusChangedTo" in outcome) {
+    if (outcome.statusChangedTo === "DRAFT") {
+      throw AppError.badRequest(
+        "This result is still with the form teacher — it can be published once they submit it for review",
+      );
+    }
+    throw AppError.conflict("This result is already finalized");
+  }
+  return outcome.finalized;
+}
+
+/// The one finalize path, for a single publish and the whole-school
+/// release alike. The status precondition is re-checked by the write's own
+/// WHERE, not just the read before it — so a result returned to draft (or
+/// finalized by someone else) after it was picked can never be published
+/// on stale information: finalize-all passes ["SUBMITTED"] and a concurrent
+/// return-to-draft wins cleanly. A status outside `allowed` comes back as
+/// `statusChangedTo` for the caller to decide on, not as an error.
+async function finalizeResultIfStatus(
+  id: string,
+  actorUserId: string,
+  allowed: ResultStatus[],
+): Promise<{ finalized: Result } | { statusChangedTo: ResultStatus }> {
   const result = await prisma.result.findUnique({
     where: { id },
-    include: { enrollment: { select: { classId: true, academicSessionId: true } } },
+    include: {
+      enrollment: {
+        select: { classId: true, academicSessionId: true, class: { select: { programme: true, category: true } } },
+      },
+    },
   });
   if (!result) {
     throw AppError.notFound("Result not found");
   }
-  if (result.status === "FINALIZED") {
-    throw AppError.conflict("This result is already finalized");
-  }
 
-  const { daysPresent, daysSchoolOpened } = await computeAttendanceSnapshot(result.studentId, result.termId);
+  const { daysPresent, daysSchoolOpened } = await computeAttendanceSnapshot(
+    result.studentId,
+    result.termId,
+    result.enrollment.class.programme,
+  );
 
-  const finalized = await prisma.result.update({
-    where: { id },
+  const { count } = await prisma.result.updateMany({
+    where: { id, status: { in: allowed } },
     data: {
       status: "FINALIZED",
       finalizedByUserId: actorUserId,
@@ -468,15 +657,51 @@ export async function finalizeResult(id: string, actorUserId: string) {
       daysSchoolOpened,
     },
   });
+  if (count === 0) {
+    const current = await prisma.result.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    return { statusChangedTo: current.status };
+  }
+
+  // Published with no head-of-school comment: take the comment bank's pick
+  // for this card's average (an Early Years card's star rating as a %, see
+  // commentBankAverage), as part of publishing (not an override). After
+  // the status write, so publishing stays one atomic step that a racing
+  // recompute can't slip into; conditional on the comment still being
+  // empty, so nothing the admin wrote is ever replaced.
+  // Best-effort: the result is already published, so a failure here is
+  // logged rather than failing the request (and skipping the ranking pass
+  // below) — the admin can still add the comment via override.
+  if (result.principalComment === null) {
+    try {
+      const average = await commentBankAverage(prisma, {
+        studentId: result.studentId,
+        termId: result.termId,
+        programme: result.programme,
+        averageScore: result.averageScore,
+        klass: result.enrollment.class,
+      });
+      const picked = await pickPrincipalComment(prisma, average);
+      if (picked) {
+        await prisma.result.updateMany({
+          where: { id, status: "FINALIZED", principalComment: null },
+          data: { principalComment: picked },
+        });
+      }
+    } catch (err) {
+      logger.error({ err, resultId: id }, "Couldn't fill the principal comment from the comment bank");
+    }
+  }
+  const finalized = await prisma.result.findUniqueOrThrow({ where: { id } });
 
   const { classId, academicSessionId } = result.enrollment;
-  await withPositionFillLock(classId, result.termId, async (tx) => {
-    if (await isClassFullyFinalized(tx, classId, result.termId, academicSessionId)) {
-      await rankFinalizedResults(tx, classId, result.termId);
+  const klass = { id: classId, programme: result.enrollment.class.programme };
+  await withPositionFillLock(classId, result.termId, result.programme, async (tx) => {
+    if (await isClassFullyFinalized(tx, klass, result.termId, academicSessionId, result.programme)) {
+      await rankFinalizedResults(tx, classId, result.termId, result.programme);
     }
   });
 
-  return finalized;
+  return { finalized };
 }
 
 /// Admin escape hatch for a class that never reaches 100% finalized (e.g. a
@@ -508,7 +733,20 @@ export async function rankClassResults(classId: string, termId: string, principa
     throw AppError.notFound("Term not found");
   }
 
-  const ranked = await withPositionFillLock(classId, termId, (tx) => rankFinalizedResults(tx, classId, termId));
+  // Each card the class has results on this term, ranked on its own.
+  const cards = await prisma.result.findMany({
+    where: { termId, enrollment: { classId } },
+    distinct: ["programme"],
+    select: { programme: true },
+  });
+  const ranked: Awaited<ReturnType<typeof rankFinalizedResults>> = [];
+  for (const { programme } of cards) {
+    ranked.push(
+      ...(await withPositionFillLock(classId, termId, programme, (tx) =>
+        rankFinalizedResults(tx, classId, termId, programme),
+      )),
+    );
+  }
 
   if (ranked.length > 0) {
     fireAndForget(
@@ -599,7 +837,8 @@ async function getSessionAverageMethod(academicSessionId: string): Promise<Sessi
 /// A student with zero FINALIZED terms gets no row at all yet. Purely
 /// derived from already-finalized inputs, so every row this writes goes
 /// straight to FINALIZED — there's no separate human review/finalize step
-/// for the rollup itself.
+/// for the rollup itself. One rollup per report card, the same way
+/// computeResultsForClass splits them.
 export async function computeSessionResultsForClass(input: ComputeSessionResultsBody, actorUserId: string) {
   const session = await prisma.academicSession.findUnique({ where: { id: input.academicSessionId } });
   if (!session) {
@@ -616,6 +855,24 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
   if (enrollments.length === 0) {
     throw AppError.badRequest("No students are actively enrolled in this class for this session");
   }
+
+  const rows = [];
+  for (const programme of await cardsForClass(prisma, klass, input.academicSessionId)) {
+    const cardEnrollments = await enrollmentsForCard(prisma, klass, programme, enrollments, input.academicSessionId);
+    if (cardEnrollments.length > 0) {
+      rows.push(...(await computeSessionCardForClass(cardEnrollments, input.academicSessionId, programme, actorUserId)));
+    }
+  }
+  return rows;
+}
+
+async function computeSessionCardForClass(
+  enrollments: Enrollment[],
+  academicSessionId: string,
+  programme: Programme,
+  actorUserId: string,
+) {
+  const input = { academicSessionId };
   const studentIds = enrollments.map((e) => e.studentId);
 
   const terms = await prisma.term.findMany({ where: { academicSessionId: input.academicSessionId } });
@@ -623,7 +880,12 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
   const method = await getSessionAverageMethod(input.academicSessionId);
 
   const finalizedResults = await prisma.result.findMany({
-    where: { studentId: { in: studentIds }, termId: { in: terms.map((t) => t.id) }, status: "FINALIZED" },
+    where: {
+      studentId: { in: studentIds },
+      termId: { in: terms.map((t) => t.id) },
+      programme,
+      status: "FINALIZED",
+    },
     select: { studentId: true, termId: true },
   });
   const finalizedTermIdsByStudent = new Map<string, Set<string>>();
@@ -637,7 +899,11 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
   const subjectResults =
     allFinalizedTermIds.length > 0
       ? await prisma.subjectResult.findMany({
-          where: { studentId: { in: studentIds }, termId: { in: allFinalizedTermIds } },
+          where: {
+            studentId: { in: studentIds },
+            termId: { in: allFinalizedTermIds },
+            classSubjectAssignment: subjectCardWhere(programme),
+          },
           include: { classSubjectAssignment: { select: { subjectId: true } } },
         })
       : [];
@@ -693,12 +959,17 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
     for (const c of computed) {
       const sessionResult = await tx.sessionResult.upsert({
         where: {
-          studentId_academicSessionId: { studentId: c.studentId, academicSessionId: input.academicSessionId },
+          studentId_academicSessionId_programme: {
+            studentId: c.studentId,
+            academicSessionId: input.academicSessionId,
+            programme,
+          },
         },
         create: {
           studentId: c.studentId,
           enrollmentId: c.enrollmentId,
           academicSessionId: input.academicSessionId,
+          programme,
           status: "FINALIZED",
           averageScore: c.overallAverage,
           finalizedByUserId: actorUserId,
@@ -727,7 +998,7 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
   });
 
   return prisma.sessionResult.findMany({
-    where: { studentId: { in: studentIds }, academicSessionId: input.academicSessionId },
+    where: { studentId: { in: studentIds }, academicSessionId: input.academicSessionId, programme },
     include: { subjectAverages: true },
   });
 }
@@ -739,10 +1010,11 @@ export async function computeSessionResultsForClass(input: ComputeSessionResults
 export async function getSessionResultForStudent(
   studentId: string,
   academicSessionId: string,
+  programme: Programme,
   principal: Principal,
 ) {
   const result = await prisma.sessionResult.findUnique({
-    where: { studentId_academicSessionId: { studentId, academicSessionId } },
+    where: { studentId_academicSessionId_programme: { studentId, academicSessionId, programme } },
     include: { subjectAverages: { include: { subject: true } } },
   });
   if (!result) {
@@ -832,22 +1104,30 @@ export async function overrideResult(id: string, actorUserId: string, input: Ove
 /// read and a plain write here could let a routine comment silently land on
 /// an already-FINALIZED result — exactly the "backwards" bug this whole
 /// feature exists to close, just moved one race window over.
+///
+/// `writableWhile` widens the DRAFT-only rule for the one field that
+/// belongs to the review stage itself: the principal's comment is the
+/// admin's, written while a form teacher's SUBMITTED card awaits release.
 async function writeDraftResultField(
   id: string,
-  data: { classTeacherComment: string } | { principalComment: string },
+  data: Prisma.ResultUpdateManyMutationInput,
+  what = "Comments",
+  writableWhile: ResultStatus[] = ["DRAFT"],
 ) {
   const { count } = await prisma.result.updateMany({
-    where: { id, status: "DRAFT" },
+    where: { id, status: { in: writableWhile } },
     data,
   });
 
   if (count === 0) {
-    const result = await prisma.result.findUnique({ where: { id }, select: { id: true } });
+    const result = await prisma.result.findUnique({ where: { id }, select: { status: true } });
     if (!result) {
       throw AppError.notFound("Result not found");
     }
     throw AppError.badRequest(
-      "Comments can only be written directly while the result is DRAFT — once finalized, use the override endpoint",
+      result.status === "SUBMITTED"
+        ? `${what} can't be changed while the result is submitted for review — return it to draft first`
+        : `${what} can only be written directly before the result is published — once finalized, use the override endpoint`,
     );
   }
 
@@ -859,5 +1139,242 @@ export function writeClassTeacherComment(id: string, comment: string) {
 }
 
 export function writePrincipalComment(id: string, comment: string) {
-  return writeDraftResultField(id, { principalComment: comment });
+  return writeDraftResultField(id, { principalComment: comment }, "The principal's comment", ["DRAFT", "SUBMITTED"]);
+}
+
+/// The Early Years report's extra fields, under the same DRAFT-only rule as
+/// the class-teacher comment (and the same form-teacher/ADMIN scope, at the
+/// route). Omitted fields are left alone; null clears one.
+export function writeEarlyYearsDetails(id: string, input: WriteEarlyYearsBody) {
+  return writeDraftResultField(id, input, "Early Years details");
+}
+
+// ---------------------------------------------------------------------------
+// Review: form teacher submits, admin publishes
+// ---------------------------------------------------------------------------
+
+/// The form teacher's hand-off: DRAFT -> SUBMITTED, "my remarks and ratings
+/// are done — ready for an admin to publish". Publishing (finalizeResult)
+/// stays ADMIN-only and accepts DRAFT or SUBMITTED. A SUBMITTED result is
+/// locked like a FINALIZED one for comments and ratings (both DRAFT-only)
+/// until it's returned to draft. The status re-check in the write's own
+/// WHERE is the same race guard as writeDraftResultField.
+export async function submitResultForReview(id: string, actorUserId: string) {
+  const { count } = await prisma.result.updateMany({
+    where: { id, status: "DRAFT" },
+    data: { status: "SUBMITTED", submittedByUserId: actorUserId, submittedAt: new Date() },
+  });
+  if (count === 0) {
+    const result = await prisma.result.findUnique({ where: { id }, select: { status: true } });
+    if (!result) {
+      throw AppError.notFound("Result not found");
+    }
+    throw AppError.badRequest(
+      result.status === "SUBMITTED"
+        ? "This result has already been submitted for review"
+        : "This result has already been published",
+    );
+  }
+  return prisma.result.findUniqueOrThrow({ where: { id } });
+}
+
+/// Undo a submission before it's published — the form teacher spotting a
+/// mistake, or an admin sending it back for changes. Never touches a
+/// FINALIZED result; that's the override endpoint's job.
+export async function returnResultToDraft(id: string) {
+  const { count } = await prisma.result.updateMany({
+    where: { id, status: "SUBMITTED" },
+    data: { status: "DRAFT", submittedByUserId: null, submittedAt: null },
+  });
+  if (count === 0) {
+    const result = await prisma.result.findUnique({ where: { id }, select: { status: true } });
+    if (!result) {
+      throw AppError.notFound("Result not found");
+    }
+    throw AppError.badRequest(
+      result.status === "DRAFT"
+        ? "This result is already a draft"
+        : "A published result can't be returned to draft — use the override endpoint",
+    );
+  }
+  return prisma.result.findUniqueOrThrow({ where: { id } });
+}
+
+// ---------------------------------------------------------------------------
+// Whole-school release for a term (Admin → Results "Publish all")
+// ---------------------------------------------------------------------------
+
+async function getTermOrThrow(termId: string) {
+  const term = await prisma.term.findUnique({ where: { id: termId }, select: { id: true } });
+  if (!term) {
+    throw AppError.notFound("Term not found");
+  }
+  return term;
+}
+
+type ClassSummary = {
+  classId: string;
+  gradeName: string;
+  arm: string | null;
+  programme: Programme;
+  order: number;
+  draft: number;
+  submitted: number;
+  finalized: number;
+};
+
+const STATUS_KEY = { DRAFT: "draft", SUBMITTED: "submitted", FINALIZED: "finalized" } as const;
+
+/// Per-class, per-card DRAFT/SUBMITTED/FINALIZED counts of the term's
+/// results — what "Publish all" is about to do, and what it can't (DRAFT:
+/// the form teacher hasn't submitted it). A regular class with Islamiyyah
+/// subjects has two rows, one per card; `programme` is the card's. Classes
+/// with no results this term are left out.
+export async function getTermResultsSummary(query: TermSummaryQuery) {
+  await getTermOrThrow(query.termId);
+  const results = await prisma.result.findMany({
+    where: { termId: query.termId, ...(query.programme ? { programme: query.programme } : {}) },
+    select: {
+      status: true,
+      programme: true,
+      enrollment: { select: { class: { select: { id: true, gradeName: true, arm: true, order: true } } } },
+    },
+  });
+
+  const byClass = new Map<string, ClassSummary>();
+  for (const { status, programme, enrollment } of results) {
+    const klass = enrollment.class;
+    const key = `${klass.id}:${programme}`;
+    const row = byClass.get(key) ?? {
+      classId: klass.id,
+      gradeName: klass.gradeName,
+      arm: klass.arm,
+      programme,
+      order: klass.order,
+      draft: 0,
+      submitted: 0,
+      finalized: 0,
+    };
+    row[STATUS_KEY[status]] += 1;
+    byClass.set(key, row);
+  }
+
+  const classes = [...byClass.values()]
+    .sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.gradeName.localeCompare(b.gradeName) ||
+        (a.arm ?? "").localeCompare(b.arm ?? "") ||
+        a.programme.localeCompare(b.programme),
+    )
+    .map(({ order: _order, ...row }) => row);
+  const totals = classes.reduce(
+    (acc, c) => ({ draft: acc.draft + c.draft, submitted: acc.submitted + c.submitted, finalized: acc.finalized + c.finalized }),
+    { draft: 0, submitted: 0, finalized: 0 },
+  );
+  return { termId: query.termId, classes, totals };
+}
+
+/// Publishes every SUBMITTED result for the term (optionally one programme)
+/// through finalizeResult itself — same attendance snapshot and automatic
+/// class ranking as publishing one by one, never a parallel copy of it.
+/// DRAFT results are left alone and only counted. Each result is its own
+/// unit: one failing is recorded and the rest carry on, so a stray bad row
+/// can't hold up the whole school's release. Not wrapped in auditMutation
+/// (one row per request, keyed by one id) — each published result gets its
+/// own RESULT_FINALIZED row here, the same shape the single route writes,
+/// plus one RESULTS_FINALIZED_IN_BULK row on the term.
+export async function finalizeAllForTerm(input: FinalizeAllBody, principal: Principal) {
+  await getTermOrThrow(input.termId);
+  if (input.classId && !(await prisma.class.findUnique({ where: { id: input.classId }, select: { id: true } }))) {
+    throw AppError.notFound("Class not found");
+  }
+  const where = {
+    termId: input.termId,
+    ...(input.programme ? { programme: input.programme } : {}),
+    ...(input.classId ? { enrollment: { classId: input.classId } } : {}),
+  };
+  const [submitted, draftCount] = await Promise.all([
+    prisma.result.findMany({
+      where: { ...where, status: "SUBMITTED" },
+      include: {
+        student: { select: { firstName: true, lastName: true } },
+        enrollment: { select: { classId: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.result.count({ where: { ...where, status: "DRAFT" } }),
+  ]);
+
+  let skippedDraft = draftCount;
+  const finalizedByClass = new Map<string, number>();
+  const failed: Array<{ resultId: string; studentName: string; message: string }> = [];
+  let returnedToDraft = 0;
+  let alreadyPublished = 0;
+  for (const result of submitted) {
+    const { student, enrollment, ...before } = result;
+    try {
+      const outcome = await finalizeResultIfStatus(result.id, principal.userId, ["SUBMITTED"]);
+      if ("statusChangedTo" in outcome) {
+        // Withdrawn by its form teacher while the release ran (now a
+        // draft, left alone like every other draft), or published by
+        // someone else in the meantime (nothing left to do).
+        if (outcome.statusChangedTo === "DRAFT") {
+          returnedToDraft += 1;
+        } else {
+          alreadyPublished += 1;
+        }
+        continue;
+      }
+      const after = outcome.finalized;
+      finalizedByClass.set(enrollment.classId, (finalizedByClass.get(enrollment.classId) ?? 0) + 1);
+      fireAndForget(
+        writeAuditLog({
+          actorUserId: principal.userId,
+          actorRoles: [...principal.roles],
+          action: "RESULT_FINALIZED",
+          entityType: "Result",
+          entityId: result.id,
+          beforeData: JSON.parse(JSON.stringify(before)) as Prisma.InputJsonValue,
+          afterData: JSON.parse(JSON.stringify(after)) as Prisma.InputJsonValue,
+        }),
+        (err) => logger.error({ err, resultId: result.id }, "Failed to write RESULT_FINALIZED audit log"),
+      );
+    } catch (err) {
+      logger.error({ err, resultId: result.id }, "Bulk finalize: result failed");
+      failed.push({
+        resultId: result.id,
+        studentName: `${student.firstName} ${student.lastName}`,
+        message: err instanceof AppError ? err.message : "Unexpected error publishing this result",
+      });
+    }
+  }
+
+  const finalized = submitted.length - failed.length - returnedToDraft - alreadyPublished;
+  skippedDraft += returnedToDraft;
+  fireAndForget(
+    writeAuditLog({
+      actorUserId: principal.userId,
+      actorRoles: [...principal.roles],
+      action: "RESULTS_FINALIZED_IN_BULK",
+      entityType: "Term",
+      entityId: input.termId,
+      afterData: {
+        termId: input.termId,
+        programme: input.programme ?? null,
+        classId: input.classId ?? null,
+        count: finalized,
+        skippedDraft,
+        failed: failed.length,
+      },
+    }),
+    (err) => logger.error({ err, termId: input.termId }, "Failed to write RESULTS_FINALIZED_IN_BULK audit log"),
+  );
+
+  return {
+    finalized,
+    skippedDraft,
+    failed,
+    classes: [...finalizedByClass].map(([classId, count]) => ({ classId, finalized: count })),
+  };
 }

@@ -32,6 +32,38 @@ export const computeSessionResultsSchema = z.object({
 });
 export type ComputeSessionResultsBody = z.infer<typeof computeSessionResultsSchema>;
 
+/// Which of a student's report cards to read — a student in both a regular
+/// class and a Weekday Madrasa group has one result per programme per
+/// term/session. Defaults to ACADEMIC so callers that predate the split
+/// keep getting the result they always did.
+export const programmeQuerySchema = z.object({
+  programme: z.enum(["ACADEMIC", "MADRASSAH"]).default("ACADEMIC"),
+});
+export type ProgrammeQuery = z.infer<typeof programmeQuerySchema>;
+
+/// A class's results, one report card at a time — omitted, the class's own
+/// programme (a regular class's Western card, a Madrasa group's Islamiyyah
+/// one); MADRASSAH on a regular class lists its Islamiyyah card.
+export const classResultsQuerySchema = z.object({
+  programme: z.enum(["ACADEMIC", "MADRASSAH"]).optional(),
+});
+export type ClassResultsQuery = z.infer<typeof classResultsQuerySchema>;
+
+/// Admin → Results' whole-school release: one term, optionally one programme.
+export const termSummaryQuerySchema = z.object({
+  termId: z.string().min(1),
+  programme: z.enum(["ACADEMIC", "MADRASSAH"]).optional(),
+});
+export type TermSummaryQuery = z.infer<typeof termSummaryQuerySchema>;
+
+/// `classId` narrows the release to one class's results (by the class the
+/// result's enrollment belongs to — the same rows GET /classes/:id/results
+/// lists); with `programme`, one card of one class.
+export const finalizeAllSchema = termSummaryQuerySchema.extend({
+  classId: z.string().min(1).optional(),
+});
+export type FinalizeAllBody = z.infer<typeof finalizeAllSchema>;
+
 export const studentSessionParamsSchema = z.object({
   studentId: z.string().min(1),
   academicSessionId: z.string().min(1),
@@ -71,3 +103,42 @@ export const writeCommentSchema = z.object({
   comment: z.string().min(1),
 });
 export type WriteCommentBody = z.infer<typeof writeCommentSchema>;
+
+/// PATCH /results/:id/early-years — the Creche/Early Years report's weight,
+/// height and "Area(s) of reinforcement". Bounds match the columns'
+/// Decimal(5,2) / Decimal(5,1).
+export const writeEarlyYearsSchema = z
+  .object({
+    weightKg: z.number().positive().max(999.99).nullable().optional(),
+    heightCm: z.number().positive().max(9999.9).nullable().optional(),
+    areasOfReinforcement: z.string().trim().min(1).max(2000).nullable().optional(),
+  })
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
+    message: "Provide at least one of weightKg, heightCm or areasOfReinforcement",
+  });
+export type WriteEarlyYearsBody = z.infer<typeof writeEarlyYearsSchema>;
+
+/// The head of school's comment bank (see principalComments.ts). Ranges are
+/// on a report card's average score, 0–100, inclusive at both ends.
+export const createPrincipalCommentTemplateSchema = z
+  .object({
+    minAverage: z.coerce.number().min(0).max(100),
+    maxAverage: z.coerce.number().min(0).max(100),
+    comment: z.string().trim().min(1).max(1000),
+    order: z.coerce.number().int().nonnegative().optional(),
+  })
+  .refine((data) => data.maxAverage >= data.minAverage, {
+    message: "maxAverage must be at least minAverage",
+    path: ["maxAverage"],
+  });
+export type CreatePrincipalCommentTemplateBody = z.infer<typeof createPrincipalCommentTemplateSchema>;
+
+// No cross-field refine: a patch may carry one bound alone, so the merged
+// range is checked in the service.
+export const updatePrincipalCommentTemplateSchema = z.object({
+  minAverage: z.coerce.number().min(0).max(100).optional(),
+  maxAverage: z.coerce.number().min(0).max(100).optional(),
+  comment: z.string().trim().min(1).max(1000).optional(),
+  order: z.coerce.number().int().nonnegative().optional(),
+});
+export type UpdatePrincipalCommentTemplateBody = z.infer<typeof updatePrincipalCommentTemplateSchema>;

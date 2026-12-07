@@ -11,7 +11,7 @@
 //   destructive deletes for anything referenced by historical academic or financial data.
 //
 // NOTE — partial unique indexes: Prisma's schema DSL cannot express a `WHERE`
-// clause on a unique index, so the five invariants below are declared here
+// clause on a unique index, so the six invariants below are declared here
 // only as plain columns; the actual enforcement lives in raw-SQL migrations
 // instead:
 //   1. AcademicSession.isCurrent      — migration add_current_session_term_partial_indexes
@@ -27,6 +27,10 @@
 //      repeats among non-REJECTED rows" — a real bank reference identifies
 //      one transfer, so the same one logged twice is a genuine duplicate
 //      claim, not a race)
+//   6. SubjectTemplate.name           — migration add_subject_templates
+//      (not partial but functional: unique on lower("name"), so "Primary"
+//      and "primary" collide — Prisma can't express an expression index
+//      either)
 // The first three are backed by an app-layer transaction that clears the flag on
 // siblings before setting it on the new row AND a DB-level partial unique index — see
 // each field's own comment; the app-layer step alone was found to have a real gap
@@ -61,6 +65,11 @@ model School {
   address                  String?
   contactEmail             String?
   contactPhone             String?
+  /// The head of school's signature, printed on report cards — a data URL
+  /// ("data:image/png;base64,…"), kept in the row because the backend has no
+  /// file storage. Capped at 2 MB decoded (setHeadSignature); the admin
+  /// frontend downsizes to at most 600×200 PNG first, typically 10–40 KB.
+  headSignature            String?
   currentAcademicSessionId String?          @unique
   currentAcademicSession   AcademicSession? @relation("SchoolCurrentSession", fields: [currentAcademicSessionId], references: [id])
   createdAt                DateTime         @default(now())
@@ -200,20 +209,28 @@ model Staff {
 }
 
 model Parent {
-  id             String   @id @default(cuid())
-  userId         String   @unique
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   firstName      String
   lastName       String
   phone          String?
   alternatePhone String?
   address        String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  /// Soft delete (DELETE /api/parents/:id): set together with removing
+  /// every StudentParent link and the User's PARENT role, so nothing that
+  /// reads through links or roles needs to know this column exists — only
+  /// direct Parent reads do (parents.service.ts, buildAccessTokenPayload).
+  /// Restorable until purgeDeletedParents removes the row for good, after
+  /// PARENT_PURGE_AFTER_DAYS.
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   students StudentParent[]
 
   @@index([lastName, firstName])
+  @@index([deletedAt])
 }
 
 enum StudentStatus {
@@ -249,6 +266,17 @@ model Student {
   gender          Gender?
   admissionDate   DateTime      @default(now())
   status          StudentStatus @default(ACTIVE)
+  /// Soft delete (DELETE /api/students/:id) — never purged, and only for a
+  /// student created by mistake: refused while any fee, score, result,
+  /// rating, madrassah or attendance record exists (a student who left uses
+  /// status WITHDRAWN instead). Set together with closing every ACTIVE Enrollment
+  /// (closedAt = this same timestamp, which is how restoreStudent knows
+  /// exactly which ones to reopen), unlinking every parent, and
+  /// deactivating the student's login. Rosters, score sheets, attendance
+  /// and billing all read through ACTIVE enrollments, so they need no
+  /// filter of their own; only direct Student reads do (students.service.ts
+  /// and the few other modules that look a student up by id).
+  deletedAt       DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
@@ -267,6 +295,7 @@ model Student {
 
   @@index([lastName, firstName])
   @@index([status])
+  @@index([deletedAt])
 }
 
 enum FamilyRelationship {
@@ -386,13 +415,45 @@ model Term {
   @@index([isCurrent])
 }
 
+/// A class's programme, and which report card a Result/Rating is: ACADEMIC
+/// is the Western card, MADRASSAH the Islamiyyah card. Every scholar in a
+/// regular class with Islamiyyah subjects gets both each term, each with
+/// its own result, session result, position, ratings and comments. The
+/// SUBJECT decides which card its scores count toward — an Islamiyyah
+/// subject (SubjectType MADRASSAH) taught in JSS1 A goes on the Islamiyyah
+/// card, never the Western one; see results/reportCards.ts. A child can
+/// also be in one MADRASSAH class (a Weekday Madrasa group) alongside their
+/// regular class — see Enrollment — whose compute then owns their
+/// Islamiyyah card.
+enum Programme {
+  ACADEMIC
+  MADRASSAH
+}
+
+/// Which part of the school an academic class belongs to. It decides the
+/// report: EARLY_YEARS (Creche, Play group, Pre-Nursery, Nursery) is the
+/// star-rated checklist, not CA/exam scores. The only source of truth for
+/// that decision (see isEarlyYearsClass — the grade name is never checked).
+/// Null on a Weekday Islamiyyah group; the migration backfilled existing
+/// academic classes from their names, and anything it couldn't place stays
+/// null and reports as Basic.
+enum ClassCategory {
+  EARLY_YEARS
+  BASIC
+  SECONDARY
+}
+
 model Class {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   gradeName String // e.g. "JSS1", "Primary 4"
   /// Nullable: schools/classes without streams simply leave this blank.
   arm       String? // e.g. "A", "B"
   order     Int // display / promotion order across grade levels
-  createdAt DateTime @default(now())
+  programme Programme @default(ACADEMIC)
+  /// Set when the class is created (an academic class must have one); see
+  /// ClassCategory.
+  category  ClassCategory?
+  createdAt DateTime  @default(now())
 
   enrollments             Enrollment[]
   classSubjectAssignments ClassSubjectAssignment[]
@@ -420,6 +481,43 @@ model Subject {
 
   classSubjectAssignments ClassSubjectAssignment[]
   sessionSubjectAverages  SessionSubjectAverage[]
+  subjectTemplateSubjects SubjectTemplateSubject[]
+}
+
+/// A named, ordered subject list per level ("Primary", "JSS"…) that the
+/// admin frontend applies to a class by POSTing one ClassSubjectAssignment
+/// per subject — there's no server-side "apply", since each assignment
+/// needs its own teacher. Deleting a template never touches assignments
+/// already created from it; nothing links them back.
+///
+/// name is unique case-insensitively — see the raw-SQL index note at the
+/// top of this file; the service maps its P2002 to a 400.
+model SubjectTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  /// Which classes this template is for (an academic class's page suggests
+  /// the template matching its category); see ClassCategory. Null for a
+  /// Weekday Islamiyyah template, just like those groups have no category.
+  category    ClassCategory?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subjects SubjectTemplateSubject[]
+}
+
+/// Cascades from Subject as well as SubjectTemplate: a subject removed from
+/// the school drops out of every template rather than blocking the delete.
+model SubjectTemplateSubject {
+  templateId String
+  template   SubjectTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  subjectId  String
+  subject    Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  optional   Boolean         @default(false)
+  order      Int
+
+  @@id([templateId, subjectId])
+  @@index([subjectId])
 }
 
 /// The central authorization anchor: "a teacher may only write scores for
@@ -497,12 +595,17 @@ model Enrollment {
   /// closed it.
   closedAt          DateTime?
   closedByUserId    String?
+  /// Copied from class.programme when the enrollment is created, so
+  /// "one enrollment per student, session AND programme" can be a plain
+  /// unique constraint — a class's programme is set at creation and never
+  /// edited, and transferStudent only moves within the same programme.
+  programme         Programme        @default(ACADEMIC)
   createdAt         DateTime         @default(now())
 
   results        Result[]
   sessionResults SessionResult[]
 
-  @@unique([studentId, academicSessionId])
+  @@unique([studentId, academicSessionId, programme])
   @@index([classId, academicSessionId])
 }
 
@@ -601,9 +704,13 @@ model GradeBand {
   @@unique([gradingScaleId, grade])
 }
 
+/// EARLY_YEARS is the Creche/Early Years report's checklist (~70 items in
+/// sections, rated 1-4 stars), stored as traits so it reuses ratings, the
+/// ratings route and its form-teacher permissions.
 enum TraitCategory {
   AFFECTIVE
   PSYCHOMOTOR
+  EARLY_YEARS
 }
 
 /// Configurable per session, one flat list per category — same pattern as
@@ -619,6 +726,10 @@ model Trait {
   academicSession   AcademicSession @relation(fields: [academicSessionId], references: [id])
   category          TraitCategory
   name              String
+  /// The heading an EARLY_YEARS item prints under (e.g. "Literacy"); null
+  /// for AFFECTIVE/PSYCHOMOTOR. order runs across all sections, so sorting
+  /// by order keeps sections together.
+  section           String?
   order             Int
   /// Soft-deactivation, not delete: a Rating references its trait by FK
   /// (RESTRICT, same posture as AssessmentComponent/Score), so a trait
@@ -650,20 +761,28 @@ model RatingScaleLevel {
 /// AssessmentComponent.maxScore. Writable only while the student's Result
 /// for that term is DRAFT — same rule as the class-teacher comment.
 model Rating {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   studentId       String
-  student         Student  @relation(fields: [studentId], references: [id])
+  student         Student   @relation(fields: [studentId], references: [id])
   termId          String
-  term            Term     @relation(fields: [termId], references: [id])
+  term            Term      @relation(fields: [termId], references: [id])
   traitId         String
-  trait           Trait    @relation(fields: [traitId], references: [id])
+  trait           Trait     @relation(fields: [traitId], references: [id])
   value           Int
+  /// Fill-in blanks on an EARLY_YEARS item ("Rote counts to ___"), max 100
+  /// chars; several blanks in one item are "|"-separated and split by the
+  /// frontend ("Al-Fatiha|An-Nas").
+  note            String?
+  /// The programme of the class whose form teacher entered it — the
+  /// Islamiyyah sheet's ratings are entered separately from the academic
+  /// sheet's, against the same session traits.
+  programme       Programme @default(ACADEMIC)
   enteredByUserId String
-  enteredAt       DateTime @default(now())
+  enteredAt       DateTime  @default(now())
   updatedByUserId String?
-  updatedAt       DateTime @updatedAt
+  updatedAt       DateTime  @updatedAt
 
-  @@unique([studentId, termId, traitId])
+  @@unique([studentId, termId, traitId, programme])
   @@index([termId, traitId])
 }
 
@@ -736,6 +855,10 @@ model Result {
   termId                 String
   term                   Term         @relation(fields: [termId], references: [id])
   status                 ResultStatus @default(DRAFT)
+  /// Copied from enrollment.programme — one academic and one Islamiyyah
+  /// result per student per term, each computed only from its own
+  /// programme's classes (see computeResultsForClass).
+  programme              Programme    @default(ACADEMIC)
   totalScore             Decimal?     @db.Decimal(7, 2)
   averageScore           Decimal?     @db.Decimal(5, 2)
   position               Int?
@@ -748,6 +871,11 @@ model Result {
   daysSchoolOpened       Int?
   classTeacherComment    String?
   principalComment       String?
+  /// Early Years report only — written by the form teacher while DRAFT
+  /// (PATCH /results/:id/early-years), like classTeacherComment.
+  weightKg               Decimal?     @db.Decimal(5, 2)
+  heightCm               Decimal?     @db.Decimal(5, 1)
+  areasOfReinforcement   String?
   submittedByUserId      String?
   submittedAt            DateTime?
   finalizedByUserId      String?
@@ -762,7 +890,7 @@ model Result {
 
   overrides ResultOverride[]
 
-  @@unique([studentId, termId])
+  @@unique([studentId, termId, programme])
   @@index([enrollmentId])
 }
 
@@ -790,6 +918,8 @@ model SessionResult {
   academicSessionId String
   academicSession   AcademicSession @relation(fields: [academicSessionId], references: [id])
   status            ResultStatus    @default(DRAFT)
+  /// Same split as Result.programme.
+  programme         Programme       @default(ACADEMIC)
   averageScore      Decimal?        @db.Decimal(5, 2)
   position          Int?
   outOf             Int?
@@ -799,7 +929,7 @@ model SessionResult {
 
   subjectAverages SessionSubjectAverage[]
 
-  @@unique([studentId, academicSessionId])
+  @@unique([studentId, academicSessionId, programme])
 }
 
 /// Per-subject piece of a SessionResult — the simple average (or, under
@@ -818,6 +948,23 @@ model SessionSubjectAverage {
   termsCounted    Int
 
   @@unique([sessionResultId, subjectId])
+}
+
+/// The head of school's predefined comments, picked by a report card's
+/// average score: every template whose [minAverage, maxAverage] range holds
+/// the average is offered to the admin, and the first (by `order`) fills an
+/// empty principalComment when the card is published. School-wide, not per
+/// session — the wording rarely changes year to year.
+model PrincipalCommentTemplate {
+  id         String   @id @default(cuid())
+  minAverage Decimal  @db.Decimal(5, 2)
+  maxAverage Decimal  @db.Decimal(5, 2)
+  comment    String
+  order      Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([minAverage, maxAverage])
 }
 
 enum OverrideTargetType {
@@ -957,6 +1104,14 @@ enum FeeCategory {
   OTHER
 }
 
+/// Who a FeeStructure bills within its class/programme scope — see
+/// FeeStructure.audience.
+enum FeeAudience {
+  ALL
+  NEW_STUDENTS
+  RETURNING_STUDENTS
+}
+
 model FeeStructure {
   id                String          @id @default(cuid())
   name              String
@@ -979,6 +1134,17 @@ model FeeStructure {
   /// Null = session-wide (e.g. registration fee), not tied to one term.
   termId            String?
   amountKobo        Int
+  /// Which enrollments it bills: an ACADEMIC school-wide fee never reaches a
+  /// student whose only enrollment is a Madrasa group, and Weekday Madrasa
+  /// fees target MADRASSAH classes.
+  programme         Programme       @default(ACADEMIC)
+  /// NEW_STUDENTS = no enrollment in this programme in any earlier session
+  /// (by AcademicSession.startDate, any status) — e.g. the admission form
+  /// and uniform; RETURNING_STUDENTS = has one.
+  audience          FeeAudience     @default(ALL)
+  /// Null = everyone. A gendered fee (the boys' and girls' uniforms) skips a
+  /// student whose gender isn't recorded rather than guessing.
+  gender            Gender?
   isActive          Boolean         @default(true)
   createdAt         DateTime        @default(now())
 

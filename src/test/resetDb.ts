@@ -24,6 +24,8 @@ export async function resetDb(): Promise<void> {
     prisma.identifierCounter.deleteMany(),
     prisma.notificationEvent.deleteMany(),
     prisma.resultOverride.deleteMany(),
+    // Seeded by its migration; cleared so each test sets up the bank it needs.
+    prisma.principalCommentTemplate.deleteMany(),
     prisma.sessionSubjectAverage.deleteMany(),
     prisma.sessionResult.deleteMany(),
     prisma.result.deleteMany(),
@@ -55,6 +57,8 @@ export async function resetDb(): Promise<void> {
     prisma.assessmentComponent.deleteMany(),
     prisma.timeSlot.deleteMany(),
     prisma.term.deleteMany(),
+    prisma.subjectTemplateSubject.deleteMany(),
+    prisma.subjectTemplate.deleteMany(),
     prisma.subject.deleteMany(),
     prisma.class.deleteMany(),
     // School.currentAcademicSessionId FKs to AcademicSession (no cascade),
