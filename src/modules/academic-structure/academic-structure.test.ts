@@ -294,6 +294,55 @@ describe("classes and subjects", () => {
 
     expect(res.status).toBe(409);
   });
+
+  it("rejects a subject whose name matches an existing one, ignoring case and spacing", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    await createSubject("Social Studies", "SOS");
+    const post = (body: object) =>
+      request(server).post("/api/subjects").set("Authorization", `Bearer ${token}`).send(body);
+
+    const shouted = await post({ name: "SOCIAL  STUDIES ", code: "SST" });
+    expect(shouted.status).toBe(409);
+    expect(shouted.body.error.message).toContain('"Social Studies"');
+
+    const islamiyyah = await post({ name: "social studies", code: "ISL-SOS", type: "MADRASSAH" });
+    expect(islamiyyah.status).toBe(201);
+
+    const tidied = await post({ name: "  Basic   Science ", code: "BSC" });
+    expect(tidied.status).toBe(201);
+    expect(tidied.body.name).toBe("Basic Science");
+  });
+});
+
+describe("renaming a subject", () => {
+  it("renames it and moves its Early Years checklist items to the new name", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const subject = await createSubject("Literacy", "LIT");
+    await createSubject("Numeracy", "NUM");
+    const session = await prisma.academicSession.create({
+      data: { name: "2026/2027", startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31") },
+    });
+    await prisma.trait.createMany({
+      data: [
+        { academicSessionId: session.id, category: "EARLY_YEARS", section: "LITERACY", name: "Blends sounds", order: 1 },
+        { academicSessionId: session.id, category: "EARLY_YEARS", section: "Numeracy", name: "Counts to 10", order: 2 },
+      ],
+    });
+    const patch = (id: string, body: object) =>
+      request(server).patch(`/api/subjects/${id}`).set("Authorization", `Bearer ${token}`).send(body);
+
+    const renamed = await patch(subject.id, { name: "  Literacy   and Phonics " });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.name).toBe("Literacy and Phonics");
+
+    const sections = await prisma.trait.findMany({ orderBy: { order: "asc" }, select: { section: true } });
+    expect(sections.map((t) => t.section)).toEqual(["Literacy and Phonics", "Numeracy"]);
+
+    expect((await patch(subject.id, { name: "NUMERACY" })).status).toBe(409);
+    expect((await patch(subject.id, { name: "LITERACY AND PHONICS" })).status).toBe(200);
+    expect((await patch("missing-id", { name: "Anything" })).status).toBe(404);
+    expect((await patch(subject.id, { code: "LTP" })).status).toBe(400);
+  });
 });
 
 describe("class-subject-teacher assignments", () => {

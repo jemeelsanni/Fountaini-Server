@@ -68,11 +68,22 @@ export const listClassStudentsQuerySchema = z.object({
 export type ListClassStudentsQuery = z.infer<typeof listClassStudentsQuerySchema>;
 
 export const createSubjectSchema = z.object({
-  name: z.string().min(1),
-  code: z.string().min(1),
+  // Trimmed, with runs of whitespace collapsed, so "Social  Studies " is
+  // stored (and duplicate-checked) as "Social Studies".
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((name) => name.replace(/\s+/g, " ")),
+  code: z.string().trim().min(1),
   type: z.enum(["ACADEMIC", "MADRASSAH"]).default("ACADEMIC"),
 });
 export type CreateSubjectBody = z.infer<typeof createSubjectSchema>;
+
+export const updateSubjectSchema = z
+  .object({ name: createSubjectSchema.shape.name })
+  .strict();
+export type UpdateSubjectBody = z.infer<typeof updateSubjectSchema>;
 
 export const createClassSubjectAssignmentSchema = z.object({
   classId: z.string().min(1),

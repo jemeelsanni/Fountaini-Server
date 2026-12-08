@@ -17,6 +17,7 @@ import {
   type IdParams,
   type ListClassStudentsQuery,
   listClassStudentsQuerySchema,
+  updateSubjectSchema,
 } from "./academic-structure.schemas.js";
 
 export const academicStructureRouter = Router();
@@ -97,6 +98,15 @@ academicStructureRouter.post(
   validate({ body: createSubjectSchema }),
   auditMutation("Subject", "SUBJECT_CREATED"),
   controller.createSubject,
+);
+academicStructureRouter.patch(
+  "/subjects/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema, body: updateSubjectSchema }),
+  auditMutation("Subject", "SUBJECT_UPDATED", {
+    fetchBefore: (id) => prisma.subject.findUnique({ where: { id } }),
+  }),
+  controller.updateSubject,
 );
 academicStructureRouter.get("/subjects", requireRole(...ALL_ROLES), controller.listSubjects);
 

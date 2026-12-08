@@ -6,6 +6,7 @@ import type {
   CreateClassFormTeacherBody,
   CreateClassSubjectAssignmentBody,
   CreateSubjectBody,
+  UpdateSubjectBody,
   CreateTermBody,
   IdParams,
   ListClassStudentsQuery,
@@ -59,6 +60,14 @@ export async function listClassStudents(req: Request, res: Response): Promise<vo
 export async function createSubject(req: Request, res: Response): Promise<void> {
   const subject = await service.createSubject(req.body as CreateSubjectBody);
   res.status(201).json(subject);
+}
+
+export async function updateSubject(req: Request, res: Response): Promise<void> {
+  const subject = await service.updateSubject(
+    req.params.id as string,
+    req.body as UpdateSubjectBody,
+  );
+  res.status(200).json(subject);
 }
 
 export async function listSubjects(_req: Request, res: Response): Promise<void> {
