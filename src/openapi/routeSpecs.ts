@@ -2,7 +2,7 @@ import type { RouteParameter } from "@asteasolutions/zod-to-openapi/dist/openapi
 import type { ZodTypeAny } from "zod";
 import { z } from "zod";
 import "./zodSetup.js";
-import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema } from "../modules/academic-structure/academic-structure.schemas.js";
+import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema, updateSubjectSchema } from "../modules/academic-structure/academic-structure.schemas.js";
 import { convertEnquirySchema, createEnquirySchema, idParamsSchema as admissionsIdParamsSchema, listEnquiriesQuerySchema, updateEnquirySchema } from "../modules/admissions/admissions.schemas.js";
 import {
   changePasswordSchema,
@@ -313,9 +313,23 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     scopeNote: SCOPE_NOTES.canReadClassRoster,
   },
   "POST /api/subjects": {
-    summary: "Create a subject",
+    summary:
+      "Create a subject. 409 if the code is taken, or if a subject of the same type already has the same name " +
+      "(compared ignoring case and spacing — \"SOCIAL STUDIES\" matches \"Social Studies\"). The name is " +
+      "stored trimmed, with runs of whitespace collapsed.",
     requestBody: createSubjectSchema,
     responses: { 201: { description: "Created", schema: SubjectSchema } },
+  },
+  "PATCH /api/subjects/:id": {
+    summary:
+      "Rename a subject. Same name rules as POST /api/subjects (trimmed, whitespace collapsed; 409 if " +
+      "another subject of the same type has the name, ignoring case and spacing). For an ACADEMIC " +
+      "subject, every EARLY_YEARS trait whose section matches the old name (ignoring case), in every " +
+      "session, moves to the new name in the same transaction — checklist items are tied to their " +
+      "subject by that heading text.",
+    requestParams: academicStructureIdParamsSchema,
+    requestBody: updateSubjectSchema,
+    responses: { 200: { description: "OK", schema: SubjectSchema } },
   },
   "GET /api/subjects": {
     summary: "List subjects",
