@@ -7,6 +7,7 @@ import type {
   CreateClassFormTeacherBody,
   CreateClassSubjectAssignmentBody,
   CreateSubjectBody,
+  UpdateSubjectBody,
   CreateTermBody,
 } from "./academic-structure.schemas.js";
 
@@ -159,7 +160,39 @@ export async function listActiveStudentsForClass(classId: string, academicSessio
 // Subjects
 // ---------------------------------------------------------------------------
 
+/// Two subject names are the same subject when they differ only in case or
+/// spacing: "SOCIAL STUDIES" and "Social  studies" are both "Social Studies".
+/// Compared within one type only: an Islamiyyah subject may share a regular
+/// subject's name (see subject-templates.test.ts).
+function subjectNameKey(name: string) {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/// Not a DB constraint: existing data may already hold such duplicates, and
+/// a unique index would block the migration until they're merged by hand.
+/// Returns the 409 message when the name is taken, else null. Callers throw
+/// AppError.conflict themselves so openapi.test.ts's call-site scan maps the
+/// 409 to their route.
+async function subjectNameClash(
+  name: string,
+  type: "ACADEMIC" | "MADRASSAH",
+  exceptId?: string,
+): Promise<string | null> {
+  const key = subjectNameKey(name);
+  const sameType = await prisma.subject.findMany({
+    where: { type, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { name: true },
+  });
+  const existing = sameType.find((s) => subjectNameKey(s.name) === key);
+  if (!existing) return null;
+  const kind = type === "MADRASSAH" ? "an Islamiyyah" : "a";
+  return `There is already ${kind} subject named "${existing.name}"`;
+}
+
 export async function createSubject(input: CreateSubjectBody) {
+  const clash = await subjectNameClash(input.name, input.type);
+  if (clash) throw AppError.conflict(clash);
+
   try {
     return await prisma.subject.create({ data: input });
   } catch (err) {
@@ -168,6 +201,34 @@ export async function createSubject(input: CreateSubjectBody) {
     }
     throw err;
   }
+}
+
+/// Renames a subject. Early Years checklist items are tied to their subject
+/// by heading text (Trait.section), not by FK, so an ACADEMIC subject's items
+/// in every session move to the new name in the same transaction — otherwise
+/// a rename would silently strand them. Islamiyyah subjects have no checklist,
+/// and may share an academic subject's name, so theirs are left alone.
+export async function updateSubject(id: string, input: UpdateSubjectBody) {
+  const subject = await prisma.subject.findUnique({ where: { id } });
+  if (!subject) throw AppError.notFound("Subject not found");
+  if (input.name === subject.name) return subject;
+
+  const clash = await subjectNameClash(input.name, subject.type, id);
+  if (clash) throw AppError.conflict(clash);
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.subject.update({ where: { id }, data: { name: input.name } });
+    if (subject.type === "ACADEMIC") {
+      await tx.trait.updateMany({
+        where: {
+          category: "EARLY_YEARS",
+          section: { equals: subject.name.trim(), mode: "insensitive" },
+        },
+        data: { section: input.name },
+      });
+    }
+    return updated;
+  });
 }
 
 export function listSubjects() {

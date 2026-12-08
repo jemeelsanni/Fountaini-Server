@@ -28,6 +28,7 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "POST /api/academic-sessions/:id/terms",
   "POST /api/classes",
   "POST /api/subjects",
+  "PATCH /api/subjects/:id",
   "POST /api/class-subject-assignments",
   "POST /api/class-form-teachers",
   "POST /api/attendance-sessions",
