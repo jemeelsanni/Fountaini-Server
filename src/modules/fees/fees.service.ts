@@ -306,11 +306,17 @@ export async function generateObligations(feeStructureId: string, actorUserId: s
 ///   - A term-specific fee for a term that had already ended when the
 ///     student enrolled isn't raised — joining in third term doesn't owe
 ///     first and second term's tuition. Session-wide fees still apply.
-///   - On a transfer (`fromClassId`), a fee targeted at the NEW class is
-///     skipped when the student already owes the same category for the same
-///     term through a fee targeted at the OLD class — moving JSS1 A to
-///     JSS1 B replaces the arm's tuition, it doesn't add a second one. The
-///     old obligation is left as it was; adjusting it is the bursar's call.
+///   - On a transfer (`fromClassId`), a fee targeted at the NEW class or
+///     its grade level is skipped when the student already owes the same
+///     category for the same term through a fee targeted at the OLD class
+///     or its grade level — moving JSS1 A to JSS1 B, or JSS1 to JSS2,
+///     replaces the tuition, it doesn't add a second one. School-wide fees
+///     don't take part: they're the same structure before and after, and
+///     the (student, structure, term) unique key already stops a repeat.
+///     Comparing against them would wrongly skip, say, a new class's book
+///     fee because the student owes a school-wide levy in the same broad
+///     category. The old obligation is left as it was; adjusting it is the
+///     bursar's call.
 export async function billEnrollment(
   tx: Prisma.TransactionClient,
   enrollmentId: string,
@@ -343,12 +349,25 @@ export async function billEnrollment(
   let candidates = structures.filter((st) => st.termId === null || !endedTermIds.has(st.termId));
 
   if (options.fromClassId) {
+    const fromClass = await tx.class.findUniqueOrThrow({
+      where: { id: options.fromClassId },
+      select: { gradeName: true },
+    });
     const replaced = await tx.feeObligation.findMany({
-      where: { studentId: enrollment.studentId, feeStructure: { classId: options.fromClassId } },
+      where: {
+        studentId: enrollment.studentId,
+        academicSessionId: enrollment.academicSessionId,
+        feeStructure: {
+          programme: enrollment.programme,
+          OR: [{ classId: options.fromClassId }, { classId: null, gradeName: fromClass.gradeName }],
+        },
+      },
       select: { termId: true, feeStructure: { select: { category: true } } },
     });
     const owed = new Set(replaced.map((o) => `${o.feeStructure.category}:${o.termId}`));
-    candidates = candidates.filter((st) => !(st.classId && owed.has(`${st.category}:${st.termId}`)));
+    candidates = candidates.filter(
+      (st) => !((st.classId || st.gradeName) && owed.has(`${st.category}:${st.termId}`)),
+    );
   }
   if (candidates.length === 0) {
     return;

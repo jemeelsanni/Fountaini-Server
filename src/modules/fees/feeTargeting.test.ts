@@ -190,6 +190,33 @@ describe("auto-billing on enroll and transfer", () => {
     expect(bTuition.status).toBe(201);
   });
 
+  it("on a move to another grade level, doesn't double a grade-level tuition, and still adds new categories", async () => {
+    const { token, session, basic4, basic5, createStructure } = await setup();
+    const basic4Tuition = await createStructure({ name: "Basic 4 tuition", category: "TUITION", gradeName: "Basic 4" });
+    const basic5Tuition = await createStructure({ name: "Basic 5 tuition", category: "TUITION", gradeName: "Basic 5" });
+    const basic5Books = await createStructure({ name: "Basic 5 books", category: "OTHER", gradeName: "Basic 5" });
+    // Same broad category as the books: owing it mustn't stop the books being billed.
+    const levy = await createStructure({ name: "Development levy", category: "OTHER" });
+    const s = await student("ADM-UP");
+    await request(server)
+      .post(`/api/students/${s.id}/enrollments`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ classId: basic4.id, academicSessionId: session.id });
+
+    const res = await request(server)
+      .post(`/api/students/${s.id}/transfer`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ classId: basic5.id });
+
+    expect(res.status).toBe(200);
+    const billed = await prisma.feeObligation.findMany({ where: { studentId: s.id }, select: { feeStructureId: true } });
+    // Basic 4 tuition kept; Basic 5 tuition not added on top; Basic 5 books added; the levy billed once.
+    expect(billed.map((o) => o.feeStructureId).sort()).toEqual(
+      [basic4Tuition.body.id, basic5Books.body.id, levy.body.id].sort(),
+    );
+    expect(basic5Tuition.status).toBe(201);
+  });
+
   it("doesn't bill a mid-session enrollee for a term that had already ended", async () => {
     const { token, session, basic5, createStructure } = await setup();
     const ended = await prisma.term.create({
