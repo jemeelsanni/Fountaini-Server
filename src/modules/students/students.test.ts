@@ -531,7 +531,7 @@ describe("POST /api/students/:id/transfer", () => {
     expect(refreshed.status).toBe("ACTIVE"); // untouched — this is a move, not a close
   });
 
-  it("rejects a cross-grade-level target with 400, naming enrollments as the right tool", async () => {
+  it("moves a student to a different grade level, in place", async () => {
     const { token } = await createAdmin("admin@test.local");
     const session = await createCurrentAcademicSession("2026/2027");
     const jss1 = await createClass("JSS1", "A");
@@ -544,11 +544,27 @@ describe("POST /api/students/:id/transfer", () => {
       .set("Authorization", `Bearer ${token}`)
       .send({ classId: jss2.id });
 
-    expect(res.status).toBe(400);
-    expect(res.body.error.message).toContain("POST /api/students/:id/enrollments");
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(enrollment.id);
+    const moved = await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } });
+    expect(moved.classId).toBe(jss2.id);
+    expect(moved.status).toBe("ACTIVE");
+  });
 
-    const unchanged = await prisma.enrollment.findUniqueOrThrow({ where: { id: enrollment.id } });
-    expect(unchanged.classId).toBe(jss1.id);
+  it("rejects a move into the class the student is already in", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const jss1 = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-XFER-ROUTE-005");
+    await enrollStudent(student.id, jss1.id, session.id);
+
+    const res = await request(server)
+      .post(`/api/students/${student.id}/transfer`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ classId: jss1.id });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe("This student is already in that class");
   });
 
   it("rejects a non-admin caller", async () => {
