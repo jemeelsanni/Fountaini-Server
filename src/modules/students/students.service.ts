@@ -508,16 +508,14 @@ export async function createEnrollment(studentId: string, input: CreateEnrollmen
 /// existing Enrollment row in place, so the (studentId, academicSessionId)
 /// tuple is identical before and after.
 ///
-/// Rejects a cross-grade-level move (400) rather than allowing it: JSS1 and
-/// JSS2 have entirely separate ClassSubjectAssignment rows even for a
-/// subject with the same name (@@unique([classId, subjectId,
-/// academicSessionId])) — a grade-level change means the curriculum itself
-/// changes, so blending a JSS1 SubjectResult into what reads as a JSS2
-/// grade would average two different curricula into one meaningless
-/// number. Grade changes are also a different kind of event in the first
-/// place — normally a session boundary (promotion), already served by
-/// POST /api/students/:id/enrollments (a fresh enrollment for a new
-/// session) — not a mid-term correction this endpoint is for.
+/// Any class in the same programme is allowed, including a different grade
+/// level (JSS1 to JSS2) or report type (Early Years to Basic) — the school
+/// asked for this to correct a misplaced student mid-session. The caveat it
+/// accepted: JSS1 and JSS2 have separate ClassSubjectAssignment rows, and
+/// the compute path counts every SubjectResult the student has this term,
+/// so work already submitted in the old class still counts towards this
+/// term's result in the new one. The admin UI warns before such a move.
+/// Moving into the class the student is already in is a 400.
 ///
 /// Deliberately no partial-term awareness: a Result already FINALIZED
 /// before the move gets re-ranked against its new class's cohort the next
@@ -531,9 +529,10 @@ export async function createEnrollment(studentId: string, input: CreateEnrollmen
 /// move can never turn an academic enrollment into a Madrasa one.
 ///
 /// Fees: any active structure the NEW class matches is billed (in the same
-/// transaction), except a class-specific fee replacing one the student
-/// already owes for the old class — see billEnrollment. Obligations raised
-/// for the old class are left untouched.
+/// transaction), except a class or grade fee replacing one the student
+/// already owes for the old class or grade in the same category and term —
+/// see billEnrollment. So a move never doubles tuition; a price difference
+/// between the two classes is the bursar's to adjust. Obligations raised for the old class are left untouched.
 export async function transferStudent(studentId: string, newClassId: string, actorUserId: string) {
   const student = await prisma.student.findUnique({ where: { id: studentId, deletedAt: null } });
   if (!student) {
@@ -557,13 +556,8 @@ export async function transferStudent(studentId: string, newClassId: string, act
     );
   }
 
-  if (enrollment.class.gradeName !== newClass.gradeName) {
-    throw AppError.badRequest(
-      `${enrollment.class.gradeName} and ${newClass.gradeName} are different grade levels — this endpoint ` +
-        "only moves a student between arms of the SAME grade level (e.g. JSS1 A to JSS1 B). A cross-grade " +
-        "move (promotion, repeat, or a misclassification correction) needs its own, separately-considered " +
-        "path — see POST /api/students/:id/enrollments.",
-    );
+  if (enrollment.classId === newClassId) {
+    throw AppError.badRequest("This student is already in that class");
   }
 
   return prisma.$transaction(async (tx) => {
