@@ -1042,3 +1042,112 @@ describe("GET /api/payments/:id", () => {
     expect(res.body.recordedByName).toBeTruthy();
   });
 });
+
+describe("when a bill becomes due", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const inDays = (n: number) => new Date(Date.now() + n * DAY);
+
+  it("counts a term's bill as due only once the term has begun — by date or by being made current", async () => {
+    const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const first = await createTermForSession(session.id, "First Term", 1);
+    const second = await prisma.term.create({
+      data: { academicSessionId: session.id, name: "Second Term", order: 2, startDate: inDays(30), endDate: inDays(120) },
+    });
+    const third = await prisma.term.create({
+      data: { academicSessionId: session.id, name: "Third Term", order: 3, startDate: inDays(150), endDate: inDays(240) },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+
+    const bill = async (name: string, termId: string | null) => {
+      const structure = await prisma.feeStructure.create({
+        data: { name, category: "TUITION", classId: klass.id, academicSessionId: session.id, termId, amountKobo: 100_000 },
+      });
+      return prisma.feeObligation.create({
+        data: {
+          studentId: student.id,
+          feeStructureId: structure.id,
+          academicSessionId: session.id,
+          termId,
+          amountDueKobo: 100_000,
+          status: "PENDING",
+          createdByUserId: adminUser.id,
+        },
+      });
+    };
+    await bill("First Term tuition", first.id);
+    await bill("Second Term tuition", second.id);
+    await bill("Third Term tuition", third.id);
+    await bill("Registration", null);
+
+    const read = async () => {
+      const res = await request(server)
+        .get(`/api/students/${student.id}/fee-obligations`)
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(res.status).toBe(200);
+      return Object.fromEntries(
+        (res.body as { feeStructure: { name: string }; isDue: boolean }[]).map((o) => [o.feeStructure.name, o.isDue]),
+      );
+    };
+
+    expect(await read()).toEqual({
+      "First Term tuition": true,
+      "Second Term tuition": false,
+      "Third Term tuition": false,
+      // Session-wide: due with its session, which has begun.
+      Registration: true,
+    });
+
+    // The admin moves to Second Term before its start date: due now.
+    await prisma.term.update({ where: { id: first.id }, data: { isCurrent: false } });
+    await prisma.term.update({ where: { id: second.id }, data: { isCurrent: true } });
+    const afterSwitch = await read();
+    expect(afterSwitch["Second Term tuition"]).toBe(true);
+    // First Term is still due — unpaid fees carry forward.
+    expect(afterSwitch["First Term tuition"]).toBe(true);
+    expect(afterSwitch["Third Term tuition"]).toBe(false);
+
+    // Third Term's start date passing makes it due without being current.
+    await prisma.term.update({ where: { id: third.id }, data: { startDate: inDays(-1) } });
+    expect((await read())["Third Term tuition"]).toBe(true);
+  });
+
+  it("carries the billed term's name and order on each bill, null for a session-wide fee", async () => {
+    const { obligation, adminToken } = await setupObligation();
+    const res = await request(server)
+      .get(`/api/fee-obligations/${obligation.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.term).toBeNull();
+    expect(res.body.isDue).toBe(true);
+  });
+
+  it("doesn't count a session-wide fee for a session that hasn't begun", async () => {
+    const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
+    await createCurrentAcademicSession("2026/2027");
+    const next = await prisma.academicSession.create({
+      data: { name: "2027/2028", startDate: inDays(200), endDate: inDays(500) },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const structure = await prisma.feeStructure.create({
+      data: { name: "Registration", category: "REGISTRATION", classId: klass.id, academicSessionId: next.id, amountKobo: 100_000 },
+    });
+    const obligation = await prisma.feeObligation.create({
+      data: {
+        studentId: student.id,
+        feeStructureId: structure.id,
+        academicSessionId: next.id,
+        amountDueKobo: 100_000,
+        status: "PENDING",
+        createdByUserId: adminUser.id,
+      },
+    });
+    const res = await request(server)
+      .get(`/api/fee-obligations/${obligation.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.body.isDue).toBe(false);
+  });
+});

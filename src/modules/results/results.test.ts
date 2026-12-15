@@ -1529,6 +1529,45 @@ describe("Fee withholding (Feature D)", () => {
       .set("Authorization", `Bearer ${world.parentToken}`);
     expect(sessionResultRead.status).toBe(402);
   });
+
+  it("doesn't hold back the year's result for a term that hasn't begun", async () => {
+    const world = await setupWithholdingWorld();
+    await prisma.feeObligation.update({ where: { id: world.obligation.id }, data: { status: "PAID" } });
+    const nextTerm = await prisma.term.create({
+      data: {
+        academicSessionId: world.session.id,
+        name: "Second Term",
+        order: 2,
+        startDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        endDate: new Date(Date.now() + 120 * 24 * 60 * 60 * 1000),
+      },
+    });
+    await prisma.feeObligation.create({
+      data: {
+        studentId: world.result.studentId,
+        feeStructureId: world.obligation.feeStructureId,
+        academicSessionId: world.session.id,
+        termId: nextTerm.id,
+        amountDueKobo: 100_000,
+        status: "PENDING",
+        createdByUserId: world.obligation.createdByUserId,
+      },
+    });
+    await request(server)
+      .post("/api/session-results/compute")
+      .set("Authorization", `Bearer ${world.adminToken}`)
+      .send({ classId: world.klass.id, academicSessionId: world.session.id });
+    const read = () =>
+      request(server)
+        .get(`/api/session-results/${world.result.studentId}/${world.session.id}`)
+        .set("Authorization", `Bearer ${world.parentToken}`);
+
+    expect((await read()).status).not.toBe(402);
+
+    // Once Second Term begins its unpaid fee counts.
+    await prisma.term.update({ where: { id: nextTerm.id }, data: { startDate: new Date(Date.now() - 1000) } });
+    expect((await read()).status).toBe(402);
+  });
 });
 
 describe("a graduated student's historical results", () => {

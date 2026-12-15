@@ -13,6 +13,7 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { writeAuditLog } from "../audit/audit.service.js";
+import { dueObligationWhere } from "../fees/feeDue.js";
 import { withBalance } from "../fees/fees.service.js";
 import { commentBankAverage, pickPrincipalComment } from "./principalComments.js";
 import { cardsForClass, enrollmentsForCard, subjectCardWhere } from "./reportCards.js";
@@ -99,7 +100,9 @@ async function getOutstandingWithholdingForSession(
   academicSessionId: string,
 ): Promise<Withholding | null> {
   const obligations = await prisma.feeObligation.findMany({
-    where: { studentId, academicSessionId, status: { notIn: ["PAID", "WAIVED"] } },
+    // Due bills only: a term that hasn't begun yet doesn't hold back the
+    // year's result (see dueObligationWhere).
+    where: { studentId, academicSessionId, status: { notIn: ["PAID", "WAIVED"] }, ...dueObligationWhere() },
     include: { payments: { where: { status: "CONFIRMED" } } },
   });
   if (obligations.length === 0) {

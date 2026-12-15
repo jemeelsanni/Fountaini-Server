@@ -4140,13 +4140,48 @@
               "outstandingKobo": {
                 "type": "integer",
                 "description": "Amount in kobo (1/100 of a naira)"
+              },
+              "term": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "cuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "order": {
+                    "type": "integer"
+                  },
+                  "startDate": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "order",
+                  "startDate"
+                ],
+                "description": "The term billed for; null for a session-wide fee."
+              },
+              "isDue": {
+                "type": "boolean",
+                "description": "True once the bill's term has begun (its start date has passed, or it's the current term); for a session-wide fee, once its session has. Only due bills count towards the outstanding balance, withhold results or are reminded about; a bill that isn't due yet is upcoming (still payable ahead)."
               }
             },
             "required": [
               "feeStructure",
               "payments",
               "totalPaidKobo",
-              "outstandingKobo"
+              "outstandingKobo",
+              "term",
+              "isDue"
             ]
           }
         ]

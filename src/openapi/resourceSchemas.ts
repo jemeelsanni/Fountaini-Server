@@ -1109,6 +1109,16 @@ export const FeeObligationWithBalanceSchema = FeeObligationSchema.extend({
   payments: z.array(PaymentSchema).openapi({ description: "Only CONFIRMED payments" }),
   totalPaidKobo: kobo(),
   outstandingKobo: kobo(),
+  term: z
+    .object({ id: id(), name: z.string(), order: z.number().int(), startDate: isoDateTime() })
+    .nullable()
+    .openapi({ description: "The term billed for; null for a session-wide fee." }),
+  isDue: z.boolean().openapi({
+    description:
+      "True once the bill's term has begun (its start date has passed, or it's the current term); for a " +
+      "session-wide fee, once its session has. Only due bills count towards the outstanding balance, " +
+      "withhold results or are reminded about; a bill that isn't due yet is upcoming (still payable ahead).",
+  }),
 }).openapi("FeeObligationWithBalance");
 
 /// GET /api/payments's per-row shape — enough to triage a claim without a

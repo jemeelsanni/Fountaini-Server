@@ -7,6 +7,7 @@ import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { toNumber } from "../../lib/sqlNumeric.js";
 import { createNotification } from "../notifications/notifications.service.js";
+import { isObligationDue } from "./feeDue.js";
 import { getSchool } from "../school/school.service.js";
 import type {
   CreateFeeStructureBody,
@@ -390,24 +391,41 @@ export function withBalance<T extends { amountDueKobo: number; payments: { amoun
   return { ...obligation, totalPaidKobo, outstandingKobo: obligation.amountDueKobo - totalPaidKobo };
 }
 
+const periodSelect = { select: { startDate: true, isCurrent: true } } as const;
+const obligationReadInclude = {
+  feeStructure: true,
+  payments: { where: { status: "CONFIRMED" } },
+  term: { select: { id: true, name: true, order: true, startDate: true, isCurrent: true } },
+  academicSession: periodSelect,
+} satisfies Prisma.FeeObligationInclude;
+
+function forRead(obligation: Prisma.FeeObligationGetPayload<{ include: typeof obligationReadInclude }>) {
+  const { academicSession: _session, term, ...rest } = obligation;
+  return {
+    ...withBalance(rest),
+    term: term ? { id: term.id, name: term.name, order: term.order, startDate: term.startDate } : null,
+    isDue: isObligationDue(obligation),
+  };
+}
+
 export async function listObligationsForStudent(studentId: string) {
   const obligations = await prisma.feeObligation.findMany({
     where: { studentId },
-    include: { feeStructure: true, payments: { where: { status: "CONFIRMED" } } },
+    include: obligationReadInclude,
     orderBy: { createdAt: "desc" },
   });
-  return obligations.map(withBalance);
+  return obligations.map(forRead);
 }
 
 export async function getFeeObligationById(id: string) {
   const obligation = await prisma.feeObligation.findUnique({
     where: { id },
-    include: { feeStructure: true, payments: { where: { status: "CONFIRMED" } } },
+    include: obligationReadInclude,
   });
   if (!obligation) {
     throw AppError.notFound("Fee obligation not found");
   }
-  return withBalance(obligation);
+  return forRead(obligation);
 }
 
 export async function updateObligation(id: string, input: UpdateFeeObligationBody) {
