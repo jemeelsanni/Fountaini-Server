@@ -2,7 +2,7 @@ import type { RouteParameter } from "@asteasolutions/zod-to-openapi/dist/openapi
 import type { ZodTypeAny } from "zod";
 import { z } from "zod";
 import "./zodSetup.js";
-import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema, updateSubjectSchema } from "../modules/academic-structure/academic-structure.schemas.js";
+import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema, updateClassSchema, updateSubjectSchema } from "../modules/academic-structure/academic-structure.schemas.js";
 import { convertEnquirySchema, createEnquirySchema, idParamsSchema as admissionsIdParamsSchema, listEnquiriesQuerySchema, updateEnquirySchema } from "../modules/admissions/admissions.schemas.js";
 import {
   changePasswordSchema,
@@ -89,6 +89,9 @@ import {
   GradingScaleSchema,
   GradingScaleWithBandsSchema,
   HeadSignatureSchema,
+  StaffSignatureSchema,
+  StaffSignatureStatusSchema,
+  ClassTeacherSignatureSchema,
   MadrassahProgressSchema,
   MadrassahProgressWithRelationsSchema,
   MarkAllNotificationsReadResultSchema,
@@ -108,6 +111,7 @@ import {
   PaymentWithRelationsSchema,
   TermSummaryResponseSchema,
   RatingScaleLevelSchema,
+  EarlyYearsGradeSchema,
   RatingWithTraitSchema,
   ReceiptSchema,
   ReissueCredentialsResultSchema,
@@ -115,9 +119,11 @@ import {
   ResultListItemSchema,
   ResultSchema,
   ResultWithRatingsSchema,
+  ClassSubjectStatSchema,
   ResultWithStudentSchema,
   ScanResultSchema,
   SchoolSchema,
+  SchoolContactSchema,
   ClassScoreSheetSchema,
   PrincipalCommentTemplateSchema,
   ScoreSchema,
@@ -301,6 +307,24 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary: "List classes",
     responses: { 200: { description: "OK", schema: z.array(ClassSchema) } },
   },
+  "PATCH /api/classes/:id": {
+    summary:
+      "Edit a class's grade name, arm or order, or disable/re-enable it (`isActive`). Programme and " +
+      "category stay fixed. A disabled class keeps its history but takes no new enrollments, transfers " +
+      "or subject assignments. 409 if another class already has the grade name and arm.",
+    requestParams: academicStructureIdParamsSchema,
+    requestBody: updateClassSchema,
+    responses: { 200: { description: "OK", schema: ClassSchema } },
+  },
+  "DELETE /api/classes/:id": {
+    summary:
+      "Delete a class with no history, along with its subject and form-teacher assignments, timetable " +
+      "and fee items that never billed anyone (admission enquiries naming it lose that preference). 409 " +
+      "if anyone was ever enrolled in it, attendance was taken, scores were recorded or a fee item for it " +
+      "has billed students — disable it instead.",
+    requestParams: academicStructureIdParamsSchema,
+    responses: { 204: noContent },
+  },
   "GET /api/classes/:id/students": {
     summary:
       "List students actively enrolled in a class. Defaults to the current academic session when " +
@@ -322,7 +346,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
   },
   "PATCH /api/subjects/:id": {
     summary:
-      "Rename a subject. Same name rules as POST /api/subjects (trimmed, whitespace collapsed; 409 if " +
+      "Rename a subject and/or disable or re-enable it (`isActive`; a disabled subject keeps its scores " +
+      "and results but can't be assigned to a class again). Same name rules as POST /api/subjects " +
+      "(trimmed, whitespace collapsed; 409 if " +
       "another subject of the same type has the name, ignoring case and spacing). For an ACADEMIC " +
       "subject, every EARLY_YEARS trait whose section matches the old name (ignoring case), in every " +
       "session, moves to the new name in the same transaction — checklist items are tied to their " +
@@ -330,6 +356,14 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     requestParams: academicStructureIdParamsSchema,
     requestBody: updateSubjectSchema,
     responses: { 200: { description: "OK", schema: SubjectSchema } },
+  },
+  "DELETE /api/subjects/:id": {
+    summary:
+      "Delete a subject with nothing recorded against it, along with its class assignments (and their " +
+      "timetable slots) and its place in subject templates — e.g. a duplicate. 409 if scores, results " +
+      "or session averages are recorded against it — disable it instead.",
+    requestParams: academicStructureIdParamsSchema,
+    responses: { 204: noContent },
   },
   "GET /api/subjects": {
     summary: "List subjects",
@@ -586,15 +620,19 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "Never retroactively alters obligations already generated from it — only the next " +
       "generate-obligations run sees the new amount or targeting. 409 if it would change programme, " +
       "audience or gender after the structure has already billed someone — create a new structure " +
-      "instead, since the existing obligations can't be reconciled.",
+      "instead, since the existing obligations can't be reconciled. `isActive: false` disables it: it " +
+      "stops billing from the current term on — its bills for this term and later with no payment " +
+      "against them are removed; earlier terms' bills and any with a payment stay. `isActive: true` " +
+      "switches it back on (generate obligations again to bill).",
     requestParams: feesIdParamsSchema,
     requestBody: updateFeeStructureSchema,
     responses: { 200: { description: "OK", schema: FeeStructureSchema } },
   },
   "DELETE /api/fee-structures/:id": {
     summary:
-      "Delete a fee structure. Refuses (409) if it already has generated obligations — deleting it would " +
-      "orphan the payment records against them.",
+      "Delete a fee item completely, with its bills. Refuses (409) once any payment (even one awaiting " +
+      "confirmation) is recorded against one of its bills — deleting would break past receipts; disable " +
+      "it instead (PATCH with isActive: false).",
     requestParams: feesIdParamsSchema,
     responses: { 204: noContent },
   },
@@ -963,6 +1001,12 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary: "List the fixed 5-point rating scale shared by both trait categories (static reference data)",
     responses: { 200: { description: "OK", schema: z.array(RatingScaleLevelSchema) } },
   },
+  "GET /api/early-years-grades": {
+    summary:
+      "The Early Years A–D scale, best grade first (reference data, seeded by migration). An EARLY_YEARS " +
+      "rating stores a grade's `value`; an item with no rating is blank, i.e. not applicable this term.",
+    responses: { 200: { description: "OK", schema: z.array(EarlyYearsGradeSchema) } },
+  },
   "PUT /api/classes/:id/results/:termId/ratings": {
     summary:
       "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's " +
@@ -970,7 +1014,9 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. " +
       "Ratings belong to one report card: `programme` picks it (default: the class's own programme). " +
       "MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject " +
-      "teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise).",
+      "teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise). Early Years " +
+      "checklist items take a `value` from GET /api/early-years-grades (A = 4 … D = 1); `value: null` clears one back to blank " +
+      "(not applicable this term). Other traits always need a value (400 on null).",
     requestParams: ratingsClassTermParamsSchema,
     requestQuery: ratingsCardQuerySchema,
     requestBody: bulkUpsertRatingsSchema,
@@ -984,7 +1030,7 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "List the head of school's predefined comments, each for a range of report-card averages " +
       "(inclusive). Every template covering a card's average is a suggestion; the first by `order` fills " +
       "an empty principalComment when the card is published. An Early Years card has no average score, so " +
-      "it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
+      "it's matched on the child's average checklist rating as a % of the top grade (all A = 100%).",
     responses: { 200: { description: "OK", schema: z.array(PrincipalCommentTemplateSchema) } },
   },
   "POST /api/principal-comment-templates": {
@@ -1030,6 +1076,16 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "session-wide, not-term-specific fee) is withheld — see the 402 response below, not returned here " +
       "as 200. Released via POST /results/:id/release-withholding.",
   },
+  "GET /api/results/:studentId/:termId/class-teacher-signature": {
+    summary:
+      "The class teacher's signature for a student's report card: the staff member who submitted the result, " +
+      "their uploaded signature (null if none) and when they submitted it (null while it's still a draft; " +
+      "a result can only be published once submitted, so a published one is always dated). Same visibility and fee withholding as GET /api/results/:studentId/:termId.",
+    requestParams: studentTermParamsSchema,
+    requestQuery: programmeQuerySchema,
+    responses: { 200: { description: "OK", schema: ClassTeacherSignatureSchema } },
+    scopeNote: SCOPE_NOTES.canReadStudent,
+  },
   "GET /api/results/me": {
     summary:
       "Every published result for the caller in one request: a STUDENT's own, and a PARENT's for each linked " +
@@ -1060,6 +1116,17 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     requestParams: classTermParamsSchema,
     requestQuery: classResultsQuerySchema,
     responses: { 200: { description: "OK", schema: z.array(ResultWithStudentSchema) } },
+    scopeNote: SCOPE_NOTES.canReadClassResults,
+  },
+  "GET /api/classes/:id/results/:termId/subject-stats": {
+    summary:
+      "Per-subject class statistics for a term — the highest, average (2 dp) and lowest total score across " +
+      "the class, one row per subject. `programme` picks the card (default: the class's own). Figures are " +
+      "over SUBMITTED SubjectResults only, for the subjects assigned in the term's own session; a subject " +
+      "with none has nulls, count 0. 404 if the term doesn't exist.",
+    requestParams: classTermParamsSchema,
+    requestQuery: classResultsQuerySchema,
+    responses: { 200: { description: "OK", schema: z.array(ClassSubjectStatSchema) } },
     scopeNote: SCOPE_NOTES.canReadClassResults,
   },
   "POST /api/results/:id/finalize": {
@@ -1218,6 +1285,13 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary: "Get the school's singleton record",
     responses: { 200: { description: "OK", schema: SchoolSchema } },
   },
+  "GET /api/school/contact": {
+    summary:
+      "Public: the school's name, address, contact phone and contact email, as set on Settings — for " +
+      "the sign-in pages, report sheets and receipts. All null before the school is configured. " +
+      "Sent with Cache-Control: no-cache — revalidated (ETag) on every use, so a Settings edit shows at once.",
+    responses: { 200: { description: "OK", schema: SchoolContactSchema } },
+  },
   "POST /api/school": {
     summary: "Create the school's singleton record — fails once one already exists",
     requestBody: createSchoolSchema,
@@ -1321,6 +1395,21 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
       "admin-chosen — mustChangePassword starts true, and credentials are emailed to `email`.",
     requestBody: createStaffSchema,
     responses: { 201: { description: "Created", schema: StaffSchema } },
+  },
+  "GET /api/staff/me/signature": {
+    summary: "The caller's own signature image (staff only), printed on report cards they submit.",
+    responses: { 200: { description: "OK", schema: StaffSignatureSchema } },
+  },
+  "PUT /api/staff/me/signature": {
+    summary:
+      "Upload or replace the caller's own signature. `dataUrl` must be a base64 PNG, JPEG or WebP data URL " +
+      "whose image is at most 2 MB (this route accepts a body up to 3 MB). The audit log never stores the image.",
+    requestBody: setHeadSignatureSchema,
+    responses: { 200: { description: "OK", schema: StaffSignatureStatusSchema } },
+  },
+  "DELETE /api/staff/me/signature": {
+    summary: "Remove the caller's own signature",
+    responses: { 200: { description: "OK", schema: StaffSignatureStatusSchema } },
   },
   "GET /api/staff": {
     summary: "List staff",

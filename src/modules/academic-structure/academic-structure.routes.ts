@@ -17,6 +17,7 @@ import {
   type IdParams,
   type ListClassStudentsQuery,
   listClassStudentsQuerySchema,
+  updateClassSchema,
   updateSubjectSchema,
 } from "./academic-structure.schemas.js";
 
@@ -76,6 +77,24 @@ academicStructureRouter.post(
   controller.createClass,
 );
 academicStructureRouter.get("/classes", requireRole(...ALL_ROLES), controller.listClasses);
+academicStructureRouter.patch(
+  "/classes/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema, body: updateClassSchema }),
+  auditMutation("Class", "CLASS_UPDATED", {
+    fetchBefore: (id) => prisma.class.findUnique({ where: { id } }),
+  }),
+  controller.updateClass,
+);
+academicStructureRouter.delete(
+  "/classes/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema }),
+  auditMutation("Class", "CLASS_DELETED", {
+    fetchBefore: (id) => prisma.class.findUnique({ where: { id } }),
+  }),
+  controller.deleteClass,
+);
 // Not parents — a parent seeing every child in their child's class is a
 // privacy decision nobody has made. requireRole gates out STUDENT/PARENT
 // entirely before the scope check ever runs, same split as every other
@@ -109,6 +128,15 @@ academicStructureRouter.patch(
   controller.updateSubject,
 );
 academicStructureRouter.get("/subjects", requireRole(...ALL_ROLES), controller.listSubjects);
+academicStructureRouter.delete(
+  "/subjects/:id",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema }),
+  auditMutation("Subject", "SUBJECT_DELETED", {
+    fetchBefore: (id) => prisma.subject.findUnique({ where: { id } }),
+  }),
+  controller.deleteSubject,
+);
 
 academicStructureRouter.post(
   "/class-subject-assignments",

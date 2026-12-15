@@ -204,8 +204,21 @@ model Staff {
   formTeacherAssignments   ClassFormTeacher[]
   timetableEntries         TimetableEntry[]
   madrassahProgressEntries MadrassahProgress[]
+  signature                StaffSignature?
 
   @@index([lastName, firstName])
+}
+
+/// A staff member's own signature image, set from their profile and printed
+/// on the report cards they sign (an Early Years class teacher's sheet). Its
+/// own table so the image (up to ~2.7 MB of base64) never rides along on
+/// the many queries that include a Staff row.
+model StaffSignature {
+  staffId   String   @id
+  staff     Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  /// data:image/(png|jpeg|webp);base64,… — validated like School.headSignature.
+  dataUrl   String
+  updatedAt DateTime @updatedAt
 }
 
 model Parent {
@@ -453,6 +466,10 @@ model Class {
   /// Set when the class is created (an academic class must have one); see
   /// ClassCategory.
   category  ClassCategory?
+  /// false = disabled: kept with its history (students, scores, fees) but
+  /// takes no new enrollments, transfers or subject assignments, and is
+  /// hidden from pickers. A class with nothing linked is deleted instead.
+  isActive  Boolean   @default(true)
   createdAt DateTime  @default(now())
 
   enrollments             Enrollment[]
@@ -477,6 +494,16 @@ model Subject {
   name      String
   code      String      @unique
   type      SubjectType @default(ACADEMIC)
+  /// false = disabled: kept with its scores and results but can't be
+  /// assigned to a class again, and is hidden from pickers. A subject with
+  /// nothing recorded against it is deleted instead.
+  isActive  Boolean     @default(true)
+  /// The subject's name in Arabic, printed on the Islamiyyah report sheet
+  /// in place of `name`. Null prints `name`.
+  arabicName String?
+  /// Where the subject prints on the Islamiyyah report sheet, lowest first.
+  /// Null prints after the numbered ones, by name.
+  reportOrder Int?
   createdAt DateTime    @default(now())
 
   classSubjectAssignments ClassSubjectAssignment[]
@@ -752,6 +779,15 @@ model Trait {
 model RatingScaleLevel {
   value Int    @id
   label String
+}
+
+/// The Early Years A–D scale, seeded by its migration. An EARLY_YEARS
+/// rating's value must be one of these (A = 4 down to D = 1); an item left
+/// unrated prints blank, meaning "not applicable this term".
+model EarlyYearsGrade {
+  value  Int    @id
+  letter String @unique
+  label  String
 }
 
 /// One rating per (student, term, trait) — form-teacher-entered, bulk per

@@ -35,6 +35,10 @@ export async function listRatingScale(_req: Request, res: Response): Promise<voi
   res.status(200).json(await service.listRatingScale());
 }
 
+export async function listEarlyYearsGrades(_req: Request, res: Response): Promise<void> {
+  res.status(200).json(await service.listEarlyYearsGrades());
+}
+
 export async function bulkUpsertRatings(req: Request, res: Response): Promise<void> {
   if (!req.principal) {
     throw AppError.unauthorized();

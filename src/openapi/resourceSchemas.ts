@@ -120,6 +120,17 @@ export const SchoolSchema = z
   })
   .openapi("School");
 
+export const SchoolContactSchema = z
+  .object({
+    name: z.string().nullable(),
+    address: z.string().nullable(),
+    contactPhone: z.string().nullable().openapi({
+      description: "As typed on Settings; may hold several numbers, e.g. \"0810 011 9066, 0806 171 4270\".",
+    }),
+    contactEmail: z.string().nullable(),
+  })
+  .openapi("SchoolContact");
+
 export const HeadSignatureSchema = z
   .object({
     headSignature: z.string().nullable().openapi({
@@ -129,6 +140,28 @@ export const HeadSignatureSchema = z
     }),
   })
   .openapi("HeadSignature");
+
+export const StaffSignatureSchema = z
+  .object({
+    signature: z.string().nullable().openapi({
+      description:
+        "The caller's own signature for report cards, as a data URL " +
+        "(data:image/png|jpeg|webp;base64,…), at most 2 MB decoded. Null until uploaded.",
+    }),
+  })
+  .openapi("StaffSignature");
+
+export const StaffSignatureStatusSchema = z
+  .object({ id: id().openapi({ description: "The caller's staff id" }), hasSignature: z.boolean() })
+  .openapi("StaffSignatureStatus");
+
+export const ClassTeacherSignatureSchema = z
+  .object({
+    name: z.string().nullable().openapi({ description: "The form teacher who submitted the result." }),
+    signature: z.string().nullable().openapi({ description: "Their signature data URL, or null if they never uploaded one." }),
+    signedAt: z.string().nullable().openapi({ description: "When they submitted the result (ISO time)." }),
+  })
+  .openapi("ClassTeacherSignature");
 
 /// The school header printed on every ID card — null until the school
 /// record is configured (see id-cards.service.ts).
@@ -415,6 +448,11 @@ export const ClassSchema = z
         "Early Years, Basic 1-5 or Secondary; null on a Weekday Islamiyyah group. EARLY_YEARS classes are " +
         "reported on the star checklist, not CA/exam scores.",
     }),
+    isActive: z.boolean().openapi({
+      description:
+        "false = disabled: keeps its students, scores and fees but takes no new enrollments, transfers or " +
+        "subject assignments.",
+    }),
     createdAt: isoDateTime(),
   })
   .openapi("Class");
@@ -425,6 +463,15 @@ export const SubjectSchema = z
     name: z.string(),
     code: z.string(),
     type: SubjectTypeSchema,
+    isActive: z.boolean().openapi({
+      description: "false = disabled: keeps its scores and results but can't be assigned to a class again.",
+    }),
+    arabicName: z.string().nullable().openapi({
+      description: "Printed on the Islamiyyah report sheet in place of name; null prints name.",
+    }),
+    reportOrder: z.number().int().nullable().openapi({
+      description: "Print position on the Islamiyyah report sheet, lowest first; null prints after, by name.",
+    }),
     createdAt: isoDateTime(),
   })
   .openapi("Subject");
@@ -694,6 +741,11 @@ export const SubjectResultWithRelationsSchema = SubjectResultSchema.extend({
   classSubjectAssignment: ClassSubjectAssignmentSchema.extend({ subject: SubjectSchema, class: ClassSchema }),
   term: TermSchema,
   components: z.array(SubjectResultComponentSchema).openapi({ description: "Sorted by order" }),
+  classHighest: z.number().nullable().openapi({
+    description: "Highest SUBMITTED total on this subject sheet (same assignment + term) across the class.",
+  }),
+  classAverage: z.number().nullable().openapi({ description: "Mean SUBMITTED total on this subject sheet, 2 dp." }),
+  classLowest: z.number().nullable().openapi({ description: "Lowest SUBMITTED total on this subject sheet." }),
 }).openapi("SubjectResultWithRelations");
 
 export const ResultSchema = z
@@ -715,10 +767,22 @@ export const ResultSchema = z
     }),
     outOf: z.number().int().nullable(),
     daysPresent: z.number().int().nullable().openapi({
-      description: "Snapshotted at finalize time — PRESENT+LATE, CLOSED sessions only. Never recomputed.",
+      description:
+        "PRESENT+LATE days, CLOSED sessions only. FINALIZED: snapshotted at finalize time, never recomputed. " +
+        "Any other status: the live count so far.",
     }),
     daysSchoolOpened: z.number().int().nullable().openapi({
-      description: "Snapshotted at finalize time — count of CLOSED AttendanceSessions. Never recomputed.",
+      description:
+        "Count of CLOSED AttendanceSessions. FINALIZED: snapshotted at finalize time, never recomputed. " +
+        "Any other status: the live count so far.",
+    }),
+    daysAbsent: z.number().int().nullable().openapi({
+      description: "daysSchoolOpened − daysPresent. Derived, never stored.",
+    }),
+    attendancePercentage: z.number().nullable().openapi({
+      description:
+        "daysPresent ÷ daysSchoolOpened × 100, one decimal place (e.g. 92.5). Null when no day has been " +
+        "closed yet. Derived, never stored.",
     }),
     classTeacherComment: z.string().nullable(),
     principalComment: z.string().nullable(),
@@ -795,6 +859,14 @@ export const RatingScaleLevelSchema = z
   .object({ value: z.number().int(), label: z.string() })
   .openapi("RatingScaleLevel");
 
+export const EarlyYearsGradeSchema = z
+  .object({
+    value: z.number().int().openapi({ description: "What a rating stores for this grade (A = 4 … D = 1)." }),
+    letter: z.string().openapi({ example: "A" }),
+    label: z.string().openapi({ example: "Always meets or exceeds target" }),
+  })
+  .openapi("EarlyYearsGrade");
+
 export const RatingSchema = z
   .object({
     id: id(),
@@ -829,6 +901,17 @@ export const RatingWithTraitSchema = RatingSchema.omit({ traitId: true })
 /// this term's affective/psychomotor ratings, ordered category then order
 /// (so a client can render the two blocks directly without re-sorting).
 export const ResultWithRatingsSchema = ResultSchema.extend({
+  nextTermFeesKobo: kobo().nullable().openapi({
+    description:
+      "The report sheet's \"Fees for next term\": still owed on the student's fees for the term after this " +
+      "one (plus the next session's session-wide fees when that term opens a new session), this card's " +
+      "programme only. Null when there's no next term or nothing has been billed for it yet.",
+  }),
+  subjectNames: z.array(z.string()).openapi({
+    description:
+      "The subjects this card covers in the student's class this session. The Early Years sheet prints a " +
+      "checklist section for each, graded or not.",
+  }),
   ratings: z.array(RatingWithTraitSchema),
 }).openapi("ResultWithRatings");
 
@@ -1109,6 +1192,16 @@ export const FeeObligationWithBalanceSchema = FeeObligationSchema.extend({
   payments: z.array(PaymentSchema).openapi({ description: "Only CONFIRMED payments" }),
   totalPaidKobo: kobo(),
   outstandingKobo: kobo(),
+  term: z
+    .object({ id: id(), name: z.string(), order: z.number().int(), startDate: isoDateTime() })
+    .nullable()
+    .openapi({ description: "The term billed for; null for a session-wide fee." }),
+  isDue: z.boolean().openapi({
+    description:
+      "True once the bill's term has begun (its start date has passed, or it's the current term); for a " +
+      "session-wide fee, once its session has. Only due bills count towards the outstanding balance, " +
+      "withhold results or are reminded about; a bill that isn't due yet is upcoming (still payable ahead).",
+  }),
 }).openapi("FeeObligationWithBalance");
 
 /// GET /api/payments's per-row shape — enough to triage a claim without a
@@ -1152,7 +1245,12 @@ export const FeesSummaryBucketsSchema = z
     expectedKobo: kobo().openapi({ description: "Sum of amountDueKobo across non-WAIVED obligations in scope" }),
     collectedKobo: kobo().openapi({ description: "Sum of CONFIRMED payments only" }),
     pendingKobo: kobo().openapi({ description: "Sum of PENDING (awaiting confirmation) payments — claimed, not yet confirmed" }),
-    outstandingKobo: kobo().openapi({ description: "expectedKobo minus collectedKobo. NOT minus pendingKobo." }),
+    outstandingKobo: kobo().openapi({
+      description: "Owed now: expectedKobo minus collectedKobo minus upcomingKobo. NOT minus pendingKobo.",
+    }),
+    upcomingKobo: kobo().openapi({
+      description: "Left to pay on bills for a term (or session) that hasn't begun yet: billed, but not owed",
+    }),
     waivedKobo: kobo().openapi({ description: "Sum of amountDueKobo across WAIVED obligations, reported separately" }),
     fullyPaidCount: z.number().int().openapi({ description: "Obligations at FeeObligation.status = PAID" }),
     partiallyPaidCount: z.number().int().openapi({ description: "Obligations at FeeObligation.status = PARTIALLY_PAID" }),
@@ -1256,7 +1354,8 @@ export const CollectionsRowSchema = z
     className: z.string(),
     expectedKobo: kobo(),
     collectedKobo: kobo(),
-    outstandingKobo: kobo(),
+    outstandingKobo: kobo().openapi({ description: "Owed now — excludes upcomingKobo" }),
+    upcomingKobo: kobo().openapi({ description: "Left to pay on bills for a term that hasn't begun yet" }),
   })
   .openapi("CollectionsRow");
 
@@ -1356,6 +1455,18 @@ export const ScanResultSchema = z
     alreadyMarked: z.boolean(),
   })
   .openapi("ScanResult");
+
+export const ClassSubjectStatSchema = z
+  .object({
+    subjectId: id(),
+    subjectName: z.string(),
+    classSubjectAssignmentId: id(),
+    count: z.number().int().openapi({ description: "Students with a computed result for this subject this term." }),
+    highest: z.number().nullable().openapi({ description: "Highest total score; null when count is 0." }),
+    average: z.number().nullable().openapi({ description: "Mean total score (2 dp); null when count is 0." }),
+    lowest: z.number().nullable().openapi({ description: "Lowest total score; null when count is 0." }),
+  })
+  .openapi("ClassSubjectStat");
 
 // ---------------------------------------------------------------------------
 // Admissions / enquiries

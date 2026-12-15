@@ -30,6 +30,7 @@ import { subjectTemplatesRouter } from "./modules/subject-templates/subject-temp
 import { timetableRouter } from "./modules/timetable/timetable.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { mountOpenApiRoutes } from "./openapi/openapi.routes.js";
+import { SIGNATURE_PATHS } from "./http/middleware/parseSignatureBody.js";
 
 export interface RouteMount {
   prefix: string;
@@ -40,9 +41,6 @@ export interface RouteMount {
 /// createApp() and the route-guard inventory test — so the test walks
 /// exactly what's actually mounted, in exactly the order it's mounted in,
 /// with no separate list to fall out of sync.
-/// See the JSON-parser comment in createApp().
-const SCHOOL_SIGNATURE_PATH = "/api/school/signature";
-
 export const routeMounts: RouteMount[] = [
   { prefix: "/api/auth", router: authRouter },
   { prefix: "/api/admin", router: adminRouter },
@@ -117,7 +115,7 @@ export function createApp() {
     // Normalized the way Express itself routes — case-insensitive, a
     // trailing slash tolerated — or /api/School/signature/ would reach the
     // signature route only after this parser had already rejected the body.
-    if (req.path.toLowerCase().replace(/\/+$/, "") === SCHOOL_SIGNATURE_PATH) {
+    if (SIGNATURE_PATHS.has(req.path.toLowerCase().replace(/\/+$/, ""))) {
       next();
       return;
     }

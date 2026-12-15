@@ -6,6 +6,7 @@ import type {
   CreateClassFormTeacherBody,
   CreateClassSubjectAssignmentBody,
   CreateSubjectBody,
+  UpdateClassBody,
   UpdateSubjectBody,
   CreateTermBody,
   IdParams,
@@ -49,6 +50,23 @@ export async function createClass(req: Request, res: Response): Promise<void> {
 
 export async function listClasses(_req: Request, res: Response): Promise<void> {
   res.status(200).json(await service.listClasses());
+}
+
+export async function updateClass(req: Request, res: Response): Promise<void> {
+  const { id } = req.params as unknown as IdParams;
+  res.status(200).json(await service.updateClass(id, req.body as UpdateClassBody));
+}
+
+export async function deleteClass(req: Request, res: Response): Promise<void> {
+  const { id } = req.params as unknown as IdParams;
+  await service.deleteClass(id);
+  res.status(204).send();
+}
+
+export async function deleteSubject(req: Request, res: Response): Promise<void> {
+  const { id } = req.params as unknown as IdParams;
+  await service.deleteSubject(id);
+  res.status(204).send();
 }
 
 export async function listClassStudents(req: Request, res: Response): Promise<void> {

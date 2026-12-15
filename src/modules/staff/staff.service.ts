@@ -4,6 +4,7 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { normalizeEmail } from "../auth/loginIdentifier.js";
+import { validSignatureDataUrl } from "../school/school.service.js";
 import { generateTemporaryPassword, hashPassword } from "../auth/password.js";
 import {
   generateStaffNumber,
@@ -175,4 +176,34 @@ export async function updateStaff(id: string, input: UpdateStaffBody) {
     }
     throw err;
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// A staff member's own signature (their profile page)
+// ---------------------------------------------------------------------------
+
+function requireStaffId(staffId: string | null): string {
+  if (!staffId) throw AppError.notFound("Your account has no staff record to hold a signature");
+  return staffId;
+}
+
+export async function getMySignature(staffId: string | null) {
+  const row = await prisma.staffSignature.findUnique({ where: { staffId: requireStaffId(staffId) } });
+  return { signature: row?.dataUrl ?? null };
+}
+
+export async function setMySignature(staffId: string | null, dataUrl: string) {
+  const id = requireStaffId(staffId);
+  const valid = validSignatureDataUrl(dataUrl);
+  await prisma.staffSignature.upsert({ where: { staffId: id }, create: { staffId: id, dataUrl: valid }, update: { dataUrl: valid } });
+  // The staff id rides along so auditMutation records whose signature
+  // changed — these "/me" routes have no :id for it to fall back on.
+  return { id, hasSignature: true };
+}
+
+export async function clearMySignature(staffId: string | null) {
+  const id = requireStaffId(staffId);
+  await prisma.staffSignature.deleteMany({ where: { staffId: id } });
+  return { id, hasSignature: false };
 }

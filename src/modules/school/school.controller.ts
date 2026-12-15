@@ -6,6 +6,13 @@ export async function getSchool(_req: Request, res: Response): Promise<void> {
   res.status(200).json(await service.getSchool());
 }
 
+export async function getSchoolContact(_req: Request, res: Response): Promise<void> {
+  // Revalidate on every use: a Settings edit must show at once, and the
+  // ETag turns an unchanged card into a cheap 304.
+  res.set("Cache-Control", "no-cache");
+  res.status(200).json(await service.getSchoolContact());
+}
+
 export async function createSchool(req: Request, res: Response): Promise<void> {
   const school = await service.createSchool(req.body as CreateSchoolBody);
   res.status(201).json(school);

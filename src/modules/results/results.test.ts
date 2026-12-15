@@ -1123,6 +1123,70 @@ describe("Report card snapshots and class-relative position (Feature B)", () => 
     expect(refreshed.daysSchoolOpened).toBe(2);
   });
 
+  it("returns days opened/present/absent and attendance % — live while a draft, the snapshot once finalized", async () => {
+    const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    const statuses = ["PRESENT", "LATE", "ABSENT", "PRESENT"] as const;
+    for (const [i, status] of statuses.entries()) {
+      const day = await createClosedAttendanceSession(klass.id, session.id, term.id, new Date(`2026-09-0${i + 1}`), adminUser.id);
+      await prisma.attendanceRecord.create({
+        data: { attendanceSessionId: day.id, studentId: student.id, status, recordedByUserId: adminUser.id },
+      });
+    }
+    const result = await prisma.result.create({
+      data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT", averageScore: 80 },
+    });
+    const expected = { daysSchoolOpened: 4, daysPresent: 3, daysAbsent: 1, attendancePercentage: 75 };
+
+    const draft = await request(server)
+      .get(`/api/results/${student.id}/${term.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(draft.status).toBe(200);
+    expect(draft.body).toMatchObject(expected);
+
+    const classList = await request(server)
+      .get(`/api/classes/${klass.id}/results/${term.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(classList.body[0]).toMatchObject(expected);
+
+    await submitForReview(result.id);
+    const finalizeRes = await request(server)
+      .post(`/api/results/${result.id}/finalize`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(finalizeRes.body).toMatchObject(expected);
+
+    // A day closed after finalize doesn't move the published figures.
+    const day5 = await createClosedAttendanceSession(klass.id, session.id, term.id, new Date("2026-09-05"), adminUser.id);
+    await prisma.attendanceRecord.create({
+      data: { attendanceSessionId: day5.id, studentId: student.id, status: "ABSENT", recordedByUserId: adminUser.id },
+    });
+    const studentList = await request(server)
+      .get(`/api/students/${student.id}/results`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(studentList.body[0]).toMatchObject(expected);
+  });
+
+  it("reports a null attendance % (not 0 or NaN) before any day has been closed", async () => {
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    await prisma.result.create({
+      data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT" },
+    });
+
+    const res = await request(server)
+      .get(`/api/results/${student.id}/${term.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.body).toMatchObject({ daysSchoolOpened: 0, daysPresent: 0, daysAbsent: 0, attendancePercentage: null });
+  });
+
   it("counts attendance from a DIFFERENT class's closed sessions in the same term, not just the class the Result's enrollment currently points at", async () => {
     const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
     const session = await createCurrentAcademicSession("2026/2027");
@@ -1529,6 +1593,45 @@ describe("Fee withholding (Feature D)", () => {
       .set("Authorization", `Bearer ${world.parentToken}`);
     expect(sessionResultRead.status).toBe(402);
   });
+
+  it("doesn't hold back the year's result for a term that hasn't begun", async () => {
+    const world = await setupWithholdingWorld();
+    await prisma.feeObligation.update({ where: { id: world.obligation.id }, data: { status: "PAID" } });
+    const nextTerm = await prisma.term.create({
+      data: {
+        academicSessionId: world.session.id,
+        name: "Second Term",
+        order: 2,
+        startDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        endDate: new Date(Date.now() + 120 * 24 * 60 * 60 * 1000),
+      },
+    });
+    await prisma.feeObligation.create({
+      data: {
+        studentId: world.result.studentId,
+        feeStructureId: world.obligation.feeStructureId,
+        academicSessionId: world.session.id,
+        termId: nextTerm.id,
+        amountDueKobo: 100_000,
+        status: "PENDING",
+        createdByUserId: world.obligation.createdByUserId,
+      },
+    });
+    await request(server)
+      .post("/api/session-results/compute")
+      .set("Authorization", `Bearer ${world.adminToken}`)
+      .send({ classId: world.klass.id, academicSessionId: world.session.id });
+    const read = () =>
+      request(server)
+        .get(`/api/session-results/${world.result.studentId}/${world.session.id}`)
+        .set("Authorization", `Bearer ${world.parentToken}`);
+
+    expect((await read()).status).not.toBe(402);
+
+    // Once Second Term begins its unpaid fee counts.
+    await prisma.term.update({ where: { id: nextTerm.id }, data: { startDate: new Date(Date.now() - 1000) } });
+    expect((await read()).status).toBe(402);
+  });
 });
 
 describe("a graduated student's historical results", () => {
@@ -1742,5 +1845,243 @@ describe("submit for review / return to draft", () => {
     const res = await call(subjectTeacherToken, "submit");
 
     expect(res.status).toBe(403);
+  });
+});
+
+describe("GET /api/results/:studentId/:termId — subjectNames", () => {
+  it("lists the class's subjects for this card, so a parent's sheet prints every checklist section", async () => {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const { student, parentToken } = await (async () => {
+      const bare = await createBareStudent("ADM-001");
+      const { parent, token } = await createParent("parent@test.local");
+      await prisma.studentParent.create({ data: { studentId: bare.id, parentId: parent.id, relationship: "GUARDIAN" } });
+      return { student: bare, parentToken: token };
+    })();
+    await enrollStudent(student.id, klass.id, session.id);
+    const { staff } = await createTeacher("teacher@test.local");
+    const maths = await createSubject("Mathematics", "MTH");
+    const rhymes = await createSubject("Rhymes", "RHY");
+    const hadith = await prisma.subject.create({ data: { name: "Hadith", code: "HAD", type: "MADRASSAH" } });
+    for (const subject of [maths, rhymes, hadith]) {
+      await createAssignment(klass.id, subject.id, staff.id, session.id);
+    }
+    const [result] = await computeResultsForClass({ classId: klass.id, termId: term.id });
+    await prisma.result.update({ where: { id: result!.id }, data: { status: "FINALIZED", finalizedAt: new Date() } });
+
+    const res = await request(server)
+      .get(`/api/results/${student.id}/${term.id}`)
+      .set("Authorization", `Bearer ${parentToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.subjectNames).toEqual(["Mathematics", "Rhymes"]);
+  });
+});
+
+describe("GET /api/results/:studentId/:termId/class-teacher-signature", () => {
+  const signatureUrl = `data:image/png;base64,${Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(64),
+  ]).toString("base64")}`;
+
+  async function setup() {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+    const { staff: formTeacher, token: formTeacherToken } = await createTeacher("form-teacher@test.local");
+    await prisma.classFormTeacher.create({
+      data: { classId: klass.id, teacherId: formTeacher.id, academicSessionId: session.id },
+    });
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const [result] = await computeResultsForClass({ classId: klass.id, termId: term.id });
+    const read = () =>
+      request(server)
+        .get(`/api/results/${student.id}/${term.id}/class-teacher-signature`)
+        .set("Authorization", `Bearer ${adminToken}`);
+    return { result: result!, formTeacherToken, adminToken, read };
+  }
+
+  it("returns the submitting teacher's name, signature and submit date", async () => {
+    const { result, formTeacherToken, read } = await setup();
+    await request(server)
+      .put("/api/staff/me/signature")
+      .set("Authorization", `Bearer ${formTeacherToken}`)
+      .send({ dataUrl: signatureUrl });
+    const submitted = await request(server)
+      .post(`/api/results/${result.id}/submit`)
+      .set("Authorization", `Bearer ${formTeacherToken}`);
+
+    const res = await read();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ name: "Test Teacher", signature: signatureUrl, signedAt: submitted.body.submittedAt });
+  });
+
+  it("falls back to the form teacher, undated, when the result was never submitted", async () => {
+    const { read } = await setup();
+
+    const res = await read();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ name: "Test Teacher", signature: null, signedAt: null });
+  });
+});
+
+describe("GET /api/classes/:id/results/:termId/subject-stats", () => {
+  it("returns each subject's class highest, average and lowest total score", async () => {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const maths = await createSubject("Mathematics", "MTH");
+    const { staff: teacher, token: teacherToken } = await createTeacher("maths@test.local");
+    const assignment = await createAssignment(klass.id, maths.id, teacher.id, session.id);
+    const exam = await createAssessmentComponent(session.id, "EXAM", "EXAM", 100, 1);
+
+    const [s1, s2, s3] = await Promise.all([
+      createBareStudent("ADM-001"),
+      createBareStudent("ADM-002"),
+      createBareStudent("ADM-003"),
+    ]);
+    for (const s of [s1, s2, s3]) await enrollStudent(s.id, klass.id, session.id);
+
+    const submitted = await enterAndSubmit(teacherToken, assignment.id, term.id, [
+      { studentId: s1.id, assessmentComponentId: exam.id, rawScore: 80 },
+      { studentId: s2.id, assessmentComponentId: exam.id, rawScore: 50 },
+      { studentId: s3.id, assessmentComponentId: exam.id, rawScore: 20 },
+    ]);
+    expect(submitted.status).toBe(200);
+
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const res = await request(server)
+      .get(`/api/classes/${klass.id}/results/${term.id}/subject-stats`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({
+      subjectId: maths.id,
+      subjectName: "Mathematics",
+      count: 3,
+      highest: 80,
+      average: 50,
+      lowest: 20,
+    });
+  });
+
+  it("counts only the term's own session's assignments — a class reused across years has one row per subject", async () => {
+    const lastYear = await prisma.academicSession.create({
+      data: { name: "2025/2026", startDate: new Date("2025-09-01"), endDate: new Date("2026-07-31") },
+    });
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const maths = await createSubject("Mathematics", "MTH");
+    const { staff: teacher } = await createTeacher("maths@test.local");
+    await createAssignment(klass.id, maths.id, teacher.id, lastYear.id);
+    const current = await createAssignment(klass.id, maths.id, teacher.id, session.id);
+
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const res = await request(server)
+      .get(`/api/classes/${klass.id}/results/${term.id}/subject-stats`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([expect.objectContaining({ classSubjectAssignmentId: current.id })]);
+  });
+
+  it("returns nulls and count 0 for a subject with no computed results", async () => {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const maths = await createSubject("Mathematics", "MTH");
+    const { staff: teacher } = await createTeacher("maths@test.local");
+    await createAssignment(klass.id, maths.id, teacher.id, session.id);
+
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const res = await request(server)
+      .get(`/api/classes/${klass.id}/results/${term.id}/subject-stats`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      expect.objectContaining({ subjectId: maths.id, count: 0, highest: null, average: null, lowest: null }),
+    ]);
+  });
+});
+
+describe("GET /api/results/:studentId/:termId — nextTermFeesKobo (report sheet's \"Fees for next term\")", () => {
+  async function bill(
+    studentId: string,
+    academicSessionId: string,
+    termId: string | null,
+    amountKobo: number,
+    programme: "ACADEMIC" | "MADRASSAH" = "ACADEMIC",
+  ) {
+    const structure = await prisma.feeStructure.create({
+      data: { name: `Fee ${amountKobo}`, category: "TUITION", academicSessionId, termId, amountKobo, programme },
+    });
+    return prisma.feeObligation.create({
+      data: { studentId, feeStructureId: structure.id, academicSessionId, termId, amountDueKobo: amountKobo, createdByUserId: "seed" },
+    });
+  }
+
+  it("is what's still owed for the following term, this card's programme only; null after the last term", async () => {
+    const { token, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const first = await createTermForSession(session.id, "First Term", 1);
+    const second = await prisma.term.create({
+      data: { academicSessionId: session.id, name: "Second Term", order: 2, startDate: new Date("2027-01-05"), endDate: new Date("2027-04-01") },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    for (const term of [first, second]) {
+      await prisma.result.create({ data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT" } });
+    }
+
+    const tuition = await bill(student.id, session.id, second.id, 8_000_000);
+    await bill(student.id, session.id, second.id, 500_000);
+    await bill(student.id, session.id, second.id, 9_999_900, "MADRASSAH"); // another card's fees
+    await bill(student.id, session.id, first.id, 1_234_500); // this term's own fees
+    // ₦20,000 already paid ahead on next term's tuition.
+    await prisma.payment.create({
+      data: {
+        feeObligationId: tuition.id,
+        amountKobo: 2_000_000,
+        method: "BANK_TRANSFER",
+        paymentDate: new Date(),
+        status: "CONFIRMED",
+        recordedByUserId: adminUser.id,
+      },
+    });
+
+    const get = (termId: string) =>
+      request(server).get(`/api/results/${student.id}/${termId}`).set("Authorization", `Bearer ${token}`);
+    expect((await get(first.id)).body.nextTermFeesKobo).toBe(6_500_000);
+    expect((await get(second.id)).body.nextTermFeesKobo).toBeNull();
+  });
+
+  it("crosses into the next session, adding its session-wide fees", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const third = await createTermForSession(session.id, "Third Term", 3);
+    const nextSession = await prisma.academicSession.create({
+      data: { name: "2027/2028", startDate: new Date("2027-09-01"), endDate: new Date("2028-07-31") },
+    });
+    const nextFirst = await prisma.term.create({
+      data: { academicSessionId: nextSession.id, name: "First Term", order: 1, startDate: new Date("2027-09-06"), endDate: new Date("2027-12-15") },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    await prisma.result.create({ data: { studentId: student.id, enrollmentId: enrollment.id, termId: third.id, status: "DRAFT" } });
+    await bill(student.id, nextSession.id, nextFirst.id, 8_000_000);
+    await bill(student.id, nextSession.id, null, 1_500_000); // registration for the new session
+
+    const res = await request(server).get(`/api/results/${student.id}/${third.id}`).set("Authorization", `Bearer ${token}`);
+    expect(res.body.nextTermFeesKobo).toBe(9_500_000);
   });
 });

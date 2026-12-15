@@ -164,6 +164,22 @@ describe("GET /api/rating-scale", () => {
   });
 });
 
+describe("GET /api/early-years-grades", () => {
+  it("lists the A–D scale from the database, best first, to every role", async () => {
+    const { token } = await createParent("parent@test.local");
+
+    const res = await request(server).get("/api/early-years-grades").set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      { value: 4, letter: "A", label: "Always meets or exceeds target" },
+      { value: 3, letter: "B", label: "Satisfactory" },
+      { value: 2, letter: "C", label: "Working towards target" },
+      { value: 1, letter: "D", label: "Needs improvement" },
+    ]);
+  });
+});
+
 describe("PATCH /api/traits/:id", () => {
   it("updates name/order and rejects TEACHER, BURSAR, PARENT and STUDENT", async () => {
     const world = await setupRatingsWorld();
@@ -294,7 +310,7 @@ describe("Early Years checklist", () => {
     const affective = await rate(world.traitId, 5);
 
     expect(tooHigh.status).toBe(400);
-    expect(tooHigh.body.error.message).toMatch(/rated 1 to 4 stars/);
+    expect(tooHigh.body.error.message).toMatch(/graded A \(4\), B \(3\), C \(2\), D \(1\)/);
     expect(affective.status).toBe(200);
   });
 
@@ -319,6 +335,28 @@ describe("Early Years checklist", () => {
     ]);
     const tooLong = await rate({ value: 3, note: "x".repeat(101) });
     expect(tooLong.status).toBe(400);
+  });
+
+  it("clears an Early Years grade back to blank (not applicable) with value null, but never an affective one", async () => {
+    const world = await setupRatingsWorld();
+    const item = await addChecklistItem(world);
+    const rate = (traitId: string, value: number | null) =>
+      request(server)
+        .put(`/api/classes/${world.klass.id}/results/${world.term.id}/ratings`)
+        .set("Authorization", `Bearer ${world.formTeacherToken}`)
+        .send({ entries: [{ studentId: world.student.id, traitId, value }] });
+
+    await rate(item.body.id as string, 4);
+    const cleared = await rate(item.body.id as string, null);
+    const affective = await rate(world.traitId, null);
+    const read = await request(server)
+      .get(`/api/results/${world.student.id}/${world.term.id}`)
+      .set("Authorization", `Bearer ${world.adminToken}`);
+
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual([]);
+    expect(affective.status).toBe(400);
+    expect(read.body.ratings).toEqual([]);
   });
 });
 

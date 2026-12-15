@@ -1,13 +1,19 @@
-import express, { type NextFunction, type Request, type Response, Router } from "express";
+import { Router } from "express";
+import { parseSignatureBody } from "../../http/middleware/parseSignatureBody.js";
 import { requireAuth, requireRole } from "../../authorization/middleware.js";
 import { ALL_ROLES } from "../../authorization/types.js";
-import { AppError } from "../../errors/AppError.js";
 import { auditMutation } from "../../http/middleware/auditMutation.js";
 import { validate } from "../../http/middleware/validate.js";
 import * as controller from "./school.controller.js";
 import { createSchoolSchema, setHeadSignatureSchema, updateSchoolSchema } from "./school.schemas.js";
 
 export const schoolRouter = Router();
+
+// Public — the sign-in pages show the office's phone numbers before anyone
+// can sign in. Registered ABOVE the blanket requireAuth below so it answers
+// first; everything after that line still needs a token. Listed in
+// PUBLIC_ROUTES. Returns only name/address/phone/email (getSchoolContact).
+schoolRouter.get("/contact", controller.getSchoolContact);
 
 schoolRouter.use(requireAuth);
 
@@ -36,27 +42,8 @@ schoolRouter.patch(
   controller.updateSchool,
 );
 
-/// The one route allowed a body over the app-wide 100 KB JSON limit: a
-/// 2 MB image is ~2.7 MB as base64. app.ts's global parser skips exactly
-/// this path (SCHOOL_SIGNATURE_PATH) so this one can read it. Parser errors
-/// are mapped to readable 400s here — left alone they'd reach app.ts's
-/// generic 500.
-const signatureJson = express.json({ limit: "3mb" });
-function parseSignatureBody(req: Request, res: Response, next: NextFunction): void {
-  signatureJson(req, res, (err?: unknown) => {
-    if (!err) {
-      next();
-      return;
-    }
-    const type = (err as { type?: string }).type;
-    next(
-      type === "entity.too.large"
-        ? AppError.badRequest("Signature image is too large (max 2 MB)")
-        : AppError.badRequest("Request body must be valid JSON: { \"dataUrl\": \"data:image/png;base64,…\" }"),
-    );
-  });
-}
-
+// Its body is over the app-wide 100 KB JSON limit, so app.ts's global
+// parser skips it (SIGNATURE_PATHS) and parseSignatureBody reads it.
 // Audited like PATCH /. The responses carry hasHeadSignature, not the image,
 // and auditMutation would summarize headSignature to "[set]"/null anyway.
 schoolRouter.put(

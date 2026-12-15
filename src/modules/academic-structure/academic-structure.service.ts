@@ -7,6 +7,7 @@ import type {
   CreateClassFormTeacherBody,
   CreateClassSubjectAssignmentBody,
   CreateSubjectBody,
+  UpdateClassBody,
   UpdateSubjectBody,
   CreateTermBody,
 } from "./academic-structure.schemas.js";
@@ -128,6 +129,93 @@ export function listClasses() {
   return prisma.class.findMany({ orderBy: [{ order: "asc" }, { arm: "asc" }] });
 }
 
+/// Renaming a class's grade level has to carry the fee items that bill that
+/// grade by name (FeeStructure.gradeName matches Class.gradeName exactly),
+/// or the class silently drops out of them. When it's the last class of
+/// that programme still at the old name — the whole grade is being renamed
+/// — those fee items are renamed with it, in the same transaction. When
+/// other classes stay at the old name, this class would be leaving the
+/// grade's fees behind, so it's refused while any fee item bills that grade.
+export async function updateClass(id: string, input: UpdateClassBody) {
+  const klass = await prisma.class.findUnique({ where: { id } });
+  if (!klass) throw AppError.notFound("Class not found");
+  const renamingGrade = input.gradeName !== undefined && input.gradeName !== klass.gradeName;
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if (renamingGrade) {
+        const gradeFees = { gradeName: klass.gradeName, programme: klass.programme };
+        const feeItems = await tx.feeStructure.count({ where: gradeFees });
+        if (feeItems > 0) {
+          const others = await tx.class.count({
+            where: { gradeName: klass.gradeName, programme: klass.programme, id: { not: id } },
+          });
+          if (others > 0) {
+            throw AppError.conflict(
+              `${plural(feeItems, "fee item")} bill grade ${klass.gradeName} by name, and other classes stay at ` +
+                `that grade — renaming just this class would quietly take it out of those fees. Rename every ` +
+                `${klass.gradeName} class, or retarget the fee items first.`,
+            );
+          }
+          await tx.feeStructure.updateMany({ where: gradeFees, data: { gradeName: input.gradeName } });
+        }
+      }
+      return tx.class.update({ where: { id }, data: input });
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw AppError.conflict("A class with this grade name and arm already exists");
+    }
+    throw err;
+  }
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/// What makes a class part of the school's record, so it can only be
+/// disabled, never deleted: anyone ever enrolled in it, attendance taken,
+/// scores or results recorded, or a fee item for it that has billed anyone.
+async function classHistory(client: Prisma.TransactionClient, classId: string) {
+  const [enrollments, attendance, scores, results, billedFees] = await Promise.all([
+    client.enrollment.count({ where: { classId } }),
+    client.attendanceSession.count({ where: { classId } }),
+    client.score.count({ where: { classSubjectAssignment: { classId } } }),
+    client.subjectResult.count({ where: { classSubjectAssignment: { classId } } }),
+    client.feeStructure.count({ where: { classId, feeObligations: { some: {} } } }),
+  ]);
+  return [
+    enrollments && plural(enrollments, "enrollment"),
+    attendance && plural(attendance, "day of attendance", "days of attendance"),
+    (scores || results) && "recorded scores",
+    billedFees && plural(billedFees, "fee item that has billed students", "fee items that have billed students"),
+  ].filter((x): x is string => Boolean(x));
+}
+
+/// Deletes a class with no history (see classHistory) along with what only
+/// set it up: its subject and form-teacher assignments, timetable, and fee
+/// items that never billed anyone. Admission enquiries that named it as
+/// the desired class just lose that preference. One transaction, so a class
+/// is never left half-removed.
+export async function deleteClass(id: string) {
+  await prisma.$transaction(async (tx) => {
+    const klass = await tx.class.findUnique({ where: { id } });
+    if (!klass) throw AppError.notFound("Class not found");
+    const history = await classHistory(tx, id);
+    if (history.length > 0) {
+      throw AppError.conflict(
+        `This class has ${history.join(", ")}, so it can't be deleted — disable it instead. ` +
+          "A disabled class keeps its history but takes no new students.",
+        { reasons: history },
+      );
+    }
+    await tx.timetableEntry.deleteMany({ where: { classId: id } });
+    await tx.classSubjectAssignment.deleteMany({ where: { classId: id } });
+    await tx.classFormTeacher.deleteMany({ where: { classId: id } });
+    await tx.feeStructure.deleteMany({ where: { classId: id } });
+    await tx.admissionEnquiry.updateMany({ where: { desiredClassId: id }, data: { desiredClassId: null } });
+    await tx.class.delete({ where: { id } });
+  });
+}
+
 /// { student, enrollment }[] rather than bare students — same shape as
 /// scores.service.ts's getRoster's underlying query (actively-enrolled
 /// students, matching enrollment.status: "ACTIVE" exactly), just returning
@@ -211,20 +299,32 @@ export async function createSubject(input: CreateSubjectBody) {
 export async function updateSubject(id: string, input: UpdateSubjectBody) {
   const subject = await prisma.subject.findUnique({ where: { id } });
   if (!subject) throw AppError.notFound("Subject not found");
-  if (input.name === subject.name) return subject;
+  const rename = input.name !== undefined && input.name !== subject.name ? input.name : undefined;
+  const plain = {
+    ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    ...(input.arabicName !== undefined ? { arabicName: input.arabicName } : {}),
+    ...(input.reportOrder !== undefined ? { reportOrder: input.reportOrder } : {}),
+  };
+  if (rename === undefined) {
+    if (Object.keys(plain).length === 0) return subject;
+    return prisma.subject.update({ where: { id }, data: plain });
+  }
 
-  const clash = await subjectNameClash(input.name, subject.type, id);
+  const clash = await subjectNameClash(rename, subject.type, id);
   if (clash) throw AppError.conflict(clash);
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.subject.update({ where: { id }, data: { name: input.name } });
+    const updated = await tx.subject.update({
+      where: { id },
+      data: { name: rename, ...plain },
+    });
     if (subject.type === "ACADEMIC") {
       await tx.trait.updateMany({
         where: {
           category: "EARLY_YEARS",
           section: { equals: subject.name.trim(), mode: "insensitive" },
         },
-        data: { section: input.name },
+        data: { section: rename },
       });
     }
     return updated;
@@ -233,6 +333,49 @@ export async function updateSubject(id: string, input: UpdateSubjectBody) {
 
 export function listSubjects() {
   return prisma.subject.findMany({ orderBy: { name: "asc" } });
+}
+
+/// Deletes a subject with nothing recorded against it — no scores, results
+/// or session averages — along with its class assignments (and their
+/// timetable slots), its place in subject templates and its Early Years
+/// checklist items (deactivated). Recorded work
+/// blocks it: disable the subject instead. Clears up duplicate subjects.
+export async function deleteSubject(id: string) {
+  await prisma.$transaction(async (tx) => {
+    const subject = await tx.subject.findUnique({ where: { id } });
+    if (!subject) throw AppError.notFound("Subject not found");
+    const [scores, results, averages] = await Promise.all([
+      tx.score.count({ where: { classSubjectAssignment: { subjectId: id } } }),
+      tx.subjectResult.count({ where: { classSubjectAssignment: { subjectId: id } } }),
+      tx.sessionSubjectAverage.count({ where: { subjectId: id } }),
+    ]);
+    if (scores + results + averages > 0) {
+      throw AppError.conflict(
+        `"${subject.name}" has scores or results recorded against it, so it can't be deleted — ` +
+          "disable it instead. A disabled subject keeps its history but can't be assigned to a class again.",
+      );
+    }
+    await tx.timetableEntry.deleteMany({ where: { classSubjectAssignment: { subjectId: id } } });
+    await tx.classSubjectAssignment.deleteMany({ where: { subjectId: id } });
+    await tx.subjectTemplateSubject.deleteMany({ where: { subjectId: id } });
+    await tx.subject.delete({ where: { id } });
+    // Its Early Years checklist items follow it by heading text, the same
+    // tie updateSubject renames — unless another academic subject still
+    // carries that name. Deactivated, not deleted: a rating may already
+    // reference one (see Trait.isActive).
+    if (subject.type === "ACADEMIC") {
+      const name = subject.name.trim();
+      const section = { equals: name, mode: "insensitive" } as const;
+      // Compared trimmed: a legacy duplicate may carry stray whitespace.
+      const lookalikes = await tx.subject.findMany({
+        where: { type: "ACADEMIC", name: { contains: name, mode: "insensitive" } },
+        select: { name: true },
+      });
+      if (!lookalikes.some((s) => s.name.trim().toLowerCase() === name.toLowerCase())) {
+        await tx.trait.updateMany({ where: { category: "EARLY_YEARS", section }, data: { isActive: false } });
+      }
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +394,8 @@ export async function createClassSubjectAssignment(input: CreateClassSubjectAssi
   if (!subject) throw AppError.notFound("Subject not found");
   if (!session) throw AppError.notFound("Academic session not found");
   if (!teacher) throw AppError.notFound("Teacher (staff) not found");
+  if (!klass.isActive) throw AppError.badRequest("This class is disabled — re-enable it to assign subjects");
+  if (!subject.isActive) throw AppError.badRequest("This subject is disabled — re-enable it to assign it");
   const teacherRoles = new Set(teacher.user.roles.map((ur) => ur.role));
   if (!teacherRoles.has("TEACHER") && !teacherRoles.has("ADMIN")) {
     throw AppError.badRequest("The assigned staff member must have the TEACHER (or ADMIN) role");

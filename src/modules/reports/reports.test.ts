@@ -106,6 +106,42 @@ describe("GET /api/reports/defaulters", () => {
     expect(row?.outstandingKobo).toBe(1_500_000);
   });
 
+  it("leaves out bills for a term that hasn't begun — upcoming, not owed — here and in the fees summary", async () => {
+    const { adminToken, session, unpaid, paid } = await seedTwoStudents();
+    const DAY = 24 * 60 * 60 * 1000;
+    const nextTerm = await prisma.term.create({
+      data: {
+        academicSessionId: session.id, name: "Second Term", order: 2,
+        startDate: new Date(Date.now() + 30 * DAY), endDate: new Date(Date.now() + 120 * DAY), isCurrent: false,
+      },
+    });
+    const structure = await request(server)
+      .post("/api/fee-structures")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ name: "Tuition", category: "TUITION", academicSessionId: session.id, termId: nextTerm.id, amountKobo: 3_000_000 });
+    const generated = await request(server)
+      .post(`/api/fee-structures/${structure.body.id}/generate-obligations`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(generated.status).toBeLessThan(300);
+
+    const res = await request(server)
+      .get(`/api/reports/defaulters?academicSessionId=${session.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    const rows = res.body as Array<{ studentId: string; outstandingKobo: number }>;
+    expect(rows.map((r) => r.studentId)).not.toContain(paid.id);
+    expect(rows.find((r) => r.studentId === unpaid.id)?.outstandingKobo).toBe(5_000_000);
+
+    const summary = await request(server)
+      .get(`/api/fees/summary?academicSessionId=${session.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(summary.body.total).toMatchObject({
+      expectedKobo: 16_000_000,
+      collectedKobo: 5_000_000,
+      outstandingKobo: 5_000_000,
+      upcomingKobo: 6_000_000,
+    });
+  });
+
   it("TEACHER is blocked", async () => {
     const { token } = await createTeacher("teacher@test.local");
     const res = await request(server).get("/api/reports/defaulters").set("Authorization", `Bearer ${token}`);

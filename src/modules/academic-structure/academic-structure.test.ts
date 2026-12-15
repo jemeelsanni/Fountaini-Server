@@ -734,3 +734,217 @@ async function createCurrentSessionViaApi(appInstance: Server, token: string, na
     .send({ name: `${name}-${Date.now()}-${Math.random()}`, startDate: "2026-09-01", endDate: "2027-07-31" });
   return res.body as { id: string };
 }
+
+describe("editing, disabling and deleting classes", () => {
+  it("edits a class's name and arm, and refuses a clash with another class", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const klass = await createClass("Islamiyya 1", "A");
+    await createClass("Islamiyyah 1", "A");
+
+    const clash = await request(server)
+      .patch(`/api/classes/${klass.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ gradeName: "Islamiyyah 1" });
+    expect(clash.status).toBe(409);
+
+    const res = await request(server)
+      .patch(`/api/classes/${klass.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ gradeName: "Islamiyyah 2", arm: null });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ gradeName: "Islamiyyah 2", arm: null, isActive: true });
+  });
+
+  it("renaming a whole grade renames the fee items that bill it by name", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const klass = await createClass("JSS2", "A");
+    const fee = await prisma.feeStructure.create({
+      data: { name: "Tuition", category: "TUITION", gradeName: "JSS2", academicSessionId: session.id, amountKobo: 50_000 },
+    });
+
+    const res = await request(server)
+      .patch(`/api/classes/${klass.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ gradeName: "JSS 2" });
+    expect(res.status).toBe(200);
+    expect(await prisma.feeStructure.findUnique({ where: { id: fee.id } })).toMatchObject({ gradeName: "JSS 2" });
+  });
+
+  it("refuses to rename one class out of a grade that fee items bill by name, while others stay", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const a = await createClass("JSS1", "A");
+    await createClass("JSS1", "B");
+    const fee = await prisma.feeStructure.create({
+      data: { name: "Tuition", category: "TUITION", gradeName: "JSS1", academicSessionId: session.id, amountKobo: 50_000 },
+    });
+
+    const res = await request(server)
+      .patch(`/api/classes/${a.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ gradeName: "JSS 1" });
+    expect(res.status).toBe(409);
+    expect(await prisma.class.findUnique({ where: { id: a.id } })).toMatchObject({ gradeName: "JSS1" });
+    expect(await prisma.feeStructure.findUnique({ where: { id: fee.id } })).toMatchObject({ gradeName: "JSS1" });
+
+    const armOnly = await request(server)
+      .patch(`/api/classes/${a.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ arm: "C" });
+    expect(armOnly.status).toBe(200);
+  });
+
+  it("deletes an unused class with its assignments and unbilled fee items", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const klass = await createClass("Islamiyyah 1", "A");
+    const subject = await createSubject("Qur'an", "QUR");
+    const { staff } = await createTeacher("teacher@test.local");
+    await createAssignment(klass.id, subject.id, staff.id, session.id);
+    await prisma.feeStructure.create({
+      data: { name: "Books", category: "OTHER", classId: klass.id, academicSessionId: session.id, amountKobo: 1000 },
+    });
+
+    const res = await request(server).delete(`/api/classes/${klass.id}`).set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(204);
+    expect(await prisma.class.findUnique({ where: { id: klass.id } })).toBeNull();
+    expect(await prisma.classSubjectAssignment.count()).toBe(0);
+    expect(await prisma.feeStructure.count()).toBe(0);
+    // The subject itself stays.
+    expect(await prisma.subject.findUnique({ where: { id: subject.id } })).not.toBeNull();
+  });
+
+  it("refuses to delete a class with students and offers to disable it; a disabled class takes no new students", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const klass = await createClass("JSS1", "A");
+    const { student } = await createStudentWithLogin("student@test.local", "ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+
+    const del = await request(server).delete(`/api/classes/${klass.id}`).set("Authorization", `Bearer ${token}`);
+    expect(del.status).toBe(409);
+    expect(del.body.error.message).toMatch(/1 enrollment.*disable it instead/);
+
+    const disable = await request(server)
+      .patch(`/api/classes/${klass.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ isActive: false });
+    expect(disable.status).toBe(200);
+    expect(disable.body.isActive).toBe(false);
+
+    const other = await createStudentWithLogin("other@test.local", "ADM-002");
+    const enrol = await request(server)
+      .post(`/api/students/${other.student.id}/enrollments`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ classId: klass.id, academicSessionId: session.id });
+    expect(enrol.status).toBe(400);
+  });
+});
+
+describe("a subject's Arabic name", () => {
+  it("is set on create, changed or cleared on PATCH, and returned with the subject", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const created = await request(server)
+      .post("/api/subjects")
+      .set(auth)
+      .send({ name: "Fiqh", code: "FIQ", type: "MADRASSAH", arabicName: " الفقه " });
+    const changed = await request(server)
+      .patch(`/api/subjects/${created.body.id}`)
+      .set(auth)
+      .send({ arabicName: "الفقه الإسلامي" });
+    const cleared = await request(server).patch(`/api/subjects/${created.body.id}`).set(auth).send({ arabicName: "" });
+
+    expect(created.status).toBe(201);
+    expect(created.body.arabicName).toBe("الفقه");
+    expect(changed.body.arabicName).toBe("الفقه الإسلامي");
+    expect(cleared.body.arabicName).toBeNull();
+  });
+
+  it("sets and clears its Islamiyyah report order, and rejects a non-positive one", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(server)
+      .post("/api/subjects")
+      .set(auth)
+      .send({ name: "Hadith", code: "HAD", type: "MADRASSAH", reportOrder: 3 });
+
+    const moved = await request(server).patch(`/api/subjects/${created.body.id}`).set(auth).send({ reportOrder: 1 });
+    const bad = await request(server).patch(`/api/subjects/${created.body.id}`).set(auth).send({ reportOrder: 0 });
+    const cleared = await request(server).patch(`/api/subjects/${created.body.id}`).set(auth).send({ reportOrder: null });
+
+    expect(created.body.reportOrder).toBe(3);
+    expect(moved.body.reportOrder).toBe(1);
+    expect(bad.status).toBe(400);
+    expect(cleared.body.reportOrder).toBeNull();
+  });
+});
+
+describe("disabling and deleting subjects", () => {
+  it("deletes a duplicate subject nobody has scored, with its assignments and template links", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const klass = await createClass("JSS1", "A");
+    const duplicate = await createSubject("Mathematics ", "MTH2");
+    const { staff } = await createTeacher("teacher@test.local");
+    await createAssignment(klass.id, duplicate.id, staff.id, session.id);
+
+    const res = await request(server).delete(`/api/subjects/${duplicate.id}`).set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(204);
+    expect(await prisma.subject.count()).toBe(0);
+    expect(await prisma.classSubjectAssignment.count()).toBe(0);
+  });
+
+  it("deactivates the deleted subject's Early Years checklist items, unless another subject keeps the name", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const literacy = await createSubject("Literacy", "LIT");
+    const numeracy = await createSubject("Numeracy", "NUM");
+    await createSubject("Numeracy ", "NUM2");
+    const trait = (name: string, section: string, order: number) =>
+      prisma.trait.create({ data: { academicSessionId: session.id, category: "EARLY_YEARS", name, section, order } });
+    const reads = await trait("Reads CVC words", "Literacy", 1);
+    const counts = await trait("Counts to 20", "Numeracy", 2);
+
+    for (const id of [literacy.id, numeracy.id]) {
+      const res = await request(server).delete(`/api/subjects/${id}`).set("Authorization", `Bearer ${token}`);
+      expect(res.status).toBe(204);
+    }
+    expect(await prisma.trait.findUnique({ where: { id: reads.id } })).toMatchObject({ isActive: false });
+    expect(await prisma.trait.findUnique({ where: { id: counts.id } })).toMatchObject({ isActive: true });
+  });
+
+  it("refuses to delete a subject with recorded results; a disabled subject can't be assigned", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const term = await createTermForSession(session.id, "First Term", 1);
+    const klass = await createClass("JSS1", "A");
+    const subject = await createSubject("Mathematics", "MTH");
+    const { staff } = await createTeacher("teacher@test.local");
+    const assignment = await createAssignment(klass.id, subject.id, staff.id, session.id);
+    const { student } = await createStudentWithLogin("student@test.local", "ADM-001");
+    await prisma.subjectResult.create({
+      data: { studentId: student.id, classSubjectAssignmentId: assignment.id, termId: term.id, totalScore: 50, status: "SUBMITTED" },
+    });
+
+    const del = await request(server).delete(`/api/subjects/${subject.id}`).set("Authorization", `Bearer ${token}`);
+    expect(del.status).toBe(409);
+    expect(del.body.error.message).toMatch(/disable it instead/);
+
+    const disable = await request(server)
+      .patch(`/api/subjects/${subject.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ isActive: false });
+    expect(disable.status).toBe(200);
+    expect(disable.body).toMatchObject({ name: "Mathematics", isActive: false });
+
+    const other = await createClass("JSS2", "A");
+    const assign = await request(server)
+      .post("/api/class-subject-assignments")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ classId: other.id, subjectId: subject.id, teacherId: staff.id, academicSessionId: session.id });
+    expect(assign.status).toBe(400);
+  });
+});

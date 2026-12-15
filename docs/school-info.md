@@ -179,6 +179,38 @@ school's own scholars.
 
 ---
 
+## Report sheet values
+
+These were hard-coded in the printed report sheets before they moved into the
+database (seeded by migrations `20261215140000_early_years_grades`,
+`20261215150000_subject_arabic_name` and `20261215160000_subject_report_order`).
+Each one can be edited from the admin portal. **The school has not yet confirmed
+them** (see Open questions).
+
+**Early Years grading scale**
+
+| Grade | Label                          |
+|-------|--------------------------------|
+| A     | Always meets or exceeds target |
+| B     | Satisfactory                   |
+| C     | Working towards target         |
+| D     | Needs improvement              |
+
+**Islamiyyah subjects: Arabic names and order on the report sheet**
+
+| Order | Subject            | Arabic name        |
+|------:|--------------------|--------------------|
+| 1     | Qur'an Memorisation | حفظ القرآن الكريم |
+| 2     | Arabiyyah          | اللغة العربية      |
+| 3     | Hadith             | الحديث             |
+| 4     | Fiqh               | الفقه              |
+| 5     | Tawheed            | التوحيد            |
+| 6     | Muhaadathah        | المحادثة           |
+| 7     | Seerah             | السيرة النبوية     |
+| 8     | Tajweed            | التجويد            |
+
+---
+
 ## About the school
 
 **Name:** Fountain-I Academy (Fountain-Islamic Academy), Ilorin
@@ -271,3 +303,5 @@ Not yet answered by the school. Don't fill these in without asking.
 9. **Word from the Head of School** (100–200 words).
 10. **Term end dates and mid-term breaks.**
 11. **Social media links.**
+12. **Report sheet values:** confirm the Early Years A–D labels and the
+    Islamiyyah subjects' Arabic names and order (see Report sheet values).
