@@ -62,3 +62,29 @@ export const updateGradeBandSchema = z.object({
   gradePoint: z.coerce.number().nullable().optional(),
 });
 export type UpdateGradeBandBody = z.infer<typeof updateGradeBandSchema>;
+
+/// The whole scale's bands in one go — the band table's "edit all" mode.
+/// Moving a boundary changes two bands at once; saved one PATCH at a time,
+/// the first save collides with the neighbour it's about to replace. Here
+/// only the final set is checked. A band with an `id` keeps it (and is
+/// updated); one without is created; an existing band left out is deleted.
+export const replaceGradeBandsSchema = z.object({
+  bands: z
+    .array(
+      z
+        .object({
+          id: z.string().min(1).optional(),
+          grade: z.string().trim().min(1),
+          minScore: z.coerce.number().nonnegative(),
+          maxScore: z.coerce.number().positive(),
+          remark: z.string().trim().min(1).nullable().optional(),
+          gradePoint: z.coerce.number().nullable().optional(),
+        })
+        .refine((data) => data.maxScore > data.minScore, {
+          message: "maxScore must be greater than minScore",
+          path: ["maxScore"],
+        }),
+    )
+    .min(1),
+});
+export type ReplaceGradeBandsBody = z.infer<typeof replaceGradeBandsSchema>;
