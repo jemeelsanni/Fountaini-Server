@@ -4,7 +4,6 @@ import { AppError } from "../../errors/AppError.js";
 import {
   type BulkUpsertRatingsBody,
   type CreateTraitBody,
-  EARLY_YEARS_MAX_RATING,
   type UpdateTraitBody,
 } from "./ratings.schemas.js";
 
@@ -64,6 +63,11 @@ export async function deactivateTrait(id: string) {
 
 export function listRatingScale() {
   return prisma.ratingScaleLevel.findMany({ orderBy: { value: "desc" } });
+}
+
+/// The Early Years A–D scale, best grade first.
+export function listEarlyYearsGrades() {
+  return prisma.earlyYearsGrade.findMany({ orderBy: { value: "desc" } });
 }
 
 interface LockedResult {
@@ -137,6 +141,8 @@ export async function bulkUpsertRatings(
     where: { studentId: { in: studentIds }, classId, academicSessionId: term.academicSessionId, status: "ACTIVE" },
   });
   const enrolledStudentIds = new Set(enrollments.map((e) => e.studentId));
+  const eyGrades = traits.some((t) => t.category === "EARLY_YEARS") ? await listEarlyYearsGrades() : [];
+  const eyGradeByValue = new Map(eyGrades.map((g) => [g.value, g.letter]));
 
   for (const entry of input.entries) {
     const trait = traitById.get(entry.traitId);
@@ -149,9 +155,14 @@ export async function bulkUpsertRatings(
     if (!trait.isActive) {
       throw AppError.badRequest(`Trait ${entry.traitId} has been deactivated and can no longer be rated against`);
     }
-    if (trait.category === "EARLY_YEARS" && entry.value > EARLY_YEARS_MAX_RATING) {
+    if (entry.value === null && trait.category !== "EARLY_YEARS") {
+      throw AppError.badRequest(`"${trait.name}" needs a rating; only Early Years items can be left blank`);
+    }
+    if (trait.category === "EARLY_YEARS" && entry.value !== null && !eyGradeByValue.has(entry.value)) {
       throw AppError.badRequest(
-        `"${trait.name}" is an Early Years checklist item, rated 1 to ${EARLY_YEARS_MAX_RATING} stars — ${entry.value} is out of range`,
+        `"${trait.name}" is an Early Years checklist item, graded ${eyGrades
+          .map((g) => `${g.letter} (${g.value})`)
+          .join(", ")} — ${entry.value} is not one of them`,
       );
     }
     if (!enrolledStudentIds.has(entry.studentId)) {
@@ -179,8 +190,20 @@ export async function bulkUpsertRatings(
     });
     const existingCells = new Set(existing.map((r) => cellKey(r.studentId, r.traitId)));
 
-    const toCreate = input.entries.filter((e) => !existingCells.has(cellKey(e.studentId, e.traitId)));
-    const toUpdate = input.entries.filter((e) => existingCells.has(cellKey(e.studentId, e.traitId)));
+    const toClear = input.entries.filter((e) => e.value === null);
+    const toSet = input.entries.flatMap((e) => (e.value === null ? [] : [{ ...e, value: e.value }]));
+    const toCreate = toSet.filter((e) => !existingCells.has(cellKey(e.studentId, e.traitId)));
+    const toUpdate = toSet.filter((e) => existingCells.has(cellKey(e.studentId, e.traitId)));
+
+    if (toClear.length > 0) {
+      await tx.rating.deleteMany({
+        where: {
+          termId,
+          programme,
+          OR: toClear.map((e) => ({ studentId: e.studentId, traitId: e.traitId })),
+        },
+      });
+    }
 
     if (toCreate.length > 0) {
       await tx.rating.createMany({

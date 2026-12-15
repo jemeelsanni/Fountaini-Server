@@ -1,4 +1,4 @@
-import type { Prisma } from "../../../generated/prisma/index.js";
+import { Prisma } from "../../../generated/prisma/index.js";
 
 // When a bill becomes due.
 //
@@ -31,4 +31,13 @@ export function dueObligationWhere(now = new Date()): Prisma.FeeObligationWhereI
       { termId: null, academicSession: begun },
     ],
   };
+}
+
+/// The same rule again, as a raw-SQL boolean over a FeeObligation aliased
+/// `fo` — for the reports and dashboards aggregated in SQL.
+export function dueObligationSql(now = new Date()): Prisma.Sql {
+  return Prisma.sql`(CASE WHEN fo."termId" IS NOT NULL
+    THEN EXISTS (SELECT 1 FROM "Term" t WHERE t.id = fo."termId" AND (t."isCurrent" OR t."startDate" <= ${now}))
+    ELSE EXISTS (SELECT 1 FROM "AcademicSession" s WHERE s.id = fo."academicSessionId" AND (s."isCurrent" OR s."startDate" <= ${now}))
+  END)`;
 }

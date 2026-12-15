@@ -19,9 +19,9 @@ export type CardQuery = z.infer<typeof cardQuerySchema>;
 
 export const TRAIT_CATEGORIES = ["AFFECTIVE", "PSYCHOMOTOR", "EARLY_YEARS"] as const;
 
-/// EARLY_YEARS checklist items are rated in stars, 1-4 — enforced per trait
-/// in bulkUpsertRatings, since the entry schema can't see a trait's category.
-export const EARLY_YEARS_MAX_RATING = 4;
+/// EARLY_YEARS checklist items are graded on the EarlyYearsGrade table
+/// (A = 4 down to D = 1) — enforced per trait in bulkUpsertRatings, since
+/// the entry schema can't see a trait's category.
 
 export const createTraitSchema = z.object({
   category: z.enum(TRAIT_CATEGORIES),
@@ -50,7 +50,9 @@ export const bulkUpsertRatingsSchema = z.object({
       z.object({
         studentId: z.string().min(1),
         traitId: z.string().min(1),
-        value: z.coerce.number().int().min(1).max(5),
+        // null clears the rating: an Early Years item left blank is "not
+        // applicable" this term. Only EARLY_YEARS items can be cleared.
+        value: z.coerce.number().int().min(1).max(5).nullable(),
         note: z.string().max(100).nullable().optional(),
       }),
     )

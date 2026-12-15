@@ -922,6 +922,10 @@
           "category": {
             "$ref": "#/components/schemas/ClassCategory"
           },
+          "isActive": {
+            "type": "boolean",
+            "description": "false = disabled: keeps its students, scores and fees but takes no new enrollments, transfers or subject assignments."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -934,6 +938,7 @@
           "order",
           "programme",
           "category",
+          "isActive",
           "createdAt"
         ]
       },
@@ -1266,6 +1271,37 @@
           }
         ]
       },
+      "StaffSignature": {
+        "type": "object",
+        "properties": {
+          "signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's own signature for report cards, as a data URL (data:image/png|jpeg|webp;base64,…), at most 2 MB decoded. Null until uploaded."
+          }
+        },
+        "required": [
+          "signature"
+        ]
+      },
+      "StaffSignatureStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The caller's staff id"
+          },
+          "hasSignature": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "hasSignature"
+        ]
+      },
       "AuditLog": {
         "type": "object",
         "properties": {
@@ -1324,6 +1360,42 @@
           "ipAddress",
           "userAgent",
           "createdAt"
+        ]
+      },
+      "SchoolContact": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As typed on Settings; may hold several numbers, e.g. \"0810 011 9066, 0806 171 4270\"."
+          },
+          "contactEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "contactPhone",
+          "contactEmail"
         ]
       },
       "School": {
@@ -1730,6 +1802,24 @@
           "type": {
             "$ref": "#/components/schemas/SubjectType"
           },
+          "isActive": {
+            "type": "boolean",
+            "description": "false = disabled: keeps its scores and results but can't be assigned to a class again."
+          },
+          "arabicName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Printed on the Islamiyyah report sheet in place of name; null prints name."
+          },
+          "reportOrder": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Print position on the Islamiyyah report sheet, lowest first; null prints after, by name."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -1740,6 +1830,9 @@
           "name",
           "code",
           "type",
+          "isActive",
+          "arabicName",
+          "reportOrder",
           "createdAt"
         ]
       },
@@ -2643,12 +2736,36 @@
                   "$ref": "#/components/schemas/SubjectResultComponent"
                 },
                 "description": "Sorted by order"
+              },
+              "classHighest": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Highest SUBMITTED total on this subject sheet (same assignment + term) across the class."
+              },
+              "classAverage": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Mean SUBMITTED total on this subject sheet, 2 dp."
+              },
+              "classLowest": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Lowest SUBMITTED total on this subject sheet."
               }
             },
             "required": [
               "classSubjectAssignment",
               "term",
-              "components"
+              "components",
+              "classHighest",
+              "classAverage",
+              "classLowest"
             ]
           }
         ]
@@ -2751,14 +2868,28 @@
               "integer",
               "null"
             ],
-            "description": "Snapshotted at finalize time — PRESENT+LATE, CLOSED sessions only. Never recomputed."
+            "description": "PRESENT+LATE days, CLOSED sessions only. FINALIZED: snapshotted at finalize time, never recomputed. Any other status: the live count so far."
           },
           "daysSchoolOpened": {
             "type": [
               "integer",
               "null"
             ],
-            "description": "Snapshotted at finalize time — count of CLOSED AttendanceSessions. Never recomputed."
+            "description": "Count of CLOSED AttendanceSessions. FINALIZED: snapshotted at finalize time, never recomputed. Any other status: the live count so far."
+          },
+          "daysAbsent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "daysSchoolOpened − daysPresent. Derived, never stored."
+          },
+          "attendancePercentage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "daysPresent ÷ daysSchoolOpened × 100, one decimal place (e.g. 92.5). Null when no day has been closed yet. Derived, never stored."
           },
           "classTeacherComment": {
             "type": [
@@ -2847,6 +2978,8 @@
           "outOf",
           "daysPresent",
           "daysSchoolOpened",
+          "daysAbsent",
+          "attendancePercentage",
           "classTeacherComment",
           "principalComment",
           "weightKg",
@@ -3065,6 +3198,13 @@
                 ],
                 "description": "The report sheet's \"Fees for next term\": still owed on the student's fees for the term after this one (plus the next session's session-wide fees when that term opens a new session), this card's programme only. Null when there's no next term or nothing has been billed for it yet."
               },
+              "subjectNames": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The subjects this card covers in the student's class this session. The Early Years sheet prints a checklist section for each, graded or not."
+              },
               "ratings": {
                 "type": "array",
                 "items": {
@@ -3074,6 +3214,7 @@
             },
             "required": [
               "nextTermFeesKobo",
+              "subjectNames",
               "ratings"
             ]
           }
@@ -3227,6 +3368,37 @@
         ],
         "description": "IMPORTANT — handle this status explicitly; an unhandled 402 renders as a generic error and defeats the point of this response. The result exists and is FINALIZED, but is withheld because the student has an outstanding fee balance for this term (or a session-wide, not-term-specific fee) — partial payment does not release it. Distinct from 404 (not published yet): a 404 here means check back later, a 402 means the parent has an action to take now. `details.outstandingKobo` and `details.feeObligationIds` are always present, so a client can render a \"pay outstanding balance\" call-to-action directly from this response, without a follow-up request."
       },
+      "ClassTeacherSignature": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The form teacher who submitted the result."
+          },
+          "signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their signature data URL, or null if they never uploaded one."
+          },
+          "signedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When they submitted the result (ISO time)."
+          }
+        },
+        "required": [
+          "name",
+          "signature",
+          "signedAt"
+        ]
+      },
       "ResultWithStudent": {
         "allOf": [
           {
@@ -3243,6 +3415,56 @@
               "student"
             ]
           }
+        ]
+      },
+      "ClassSubjectStat": {
+        "type": "object",
+        "properties": {
+          "subjectId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "subjectName": {
+            "type": "string"
+          },
+          "classSubjectAssignmentId": {
+            "type": "string",
+            "description": "cuid"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Students with a computed result for this subject this term."
+          },
+          "highest": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Highest total score; null when count is 0."
+          },
+          "average": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean total score (2 dp); null when count is 0."
+          },
+          "lowest": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lowest total score; null when count is 0."
+          }
+        },
+        "required": [
+          "subjectId",
+          "subjectName",
+          "classSubjectAssignmentId",
+          "count",
+          "highest",
+          "average",
+          "lowest"
         ]
       },
       "TermResultsSummary": {
@@ -3631,6 +3853,28 @@
         },
         "required": [
           "value",
+          "label"
+        ]
+      },
+      "EarlyYearsGrade": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "integer",
+            "description": "What a rating stores for this grade (A = 4 … D = 1)."
+          },
+          "letter": {
+            "type": "string",
+            "example": "A"
+          },
+          "label": {
+            "type": "string",
+            "example": "Always meets or exceeds target"
+          }
+        },
+        "required": [
+          "value",
+          "letter",
           "label"
         ]
       },
@@ -4892,7 +5136,11 @@
           },
           "outstandingKobo": {
             "type": "integer",
-            "description": "expectedKobo minus collectedKobo. NOT minus pendingKobo."
+            "description": "Owed now: expectedKobo minus collectedKobo minus upcomingKobo. NOT minus pendingKobo."
+          },
+          "upcomingKobo": {
+            "type": "integer",
+            "description": "Left to pay on bills for a term (or session) that hasn't begun yet: billed, but not owed"
           },
           "waivedKobo": {
             "type": "integer",
@@ -4916,6 +5164,7 @@
           "collectedKobo",
           "pendingKobo",
           "outstandingKobo",
+          "upcomingKobo",
           "waivedKobo",
           "fullyPaidCount",
           "partiallyPaidCount",
@@ -5664,7 +5913,11 @@
           },
           "outstandingKobo": {
             "type": "integer",
-            "description": "Amount in kobo (1/100 of a naira)"
+            "description": "Owed now — excludes upcomingKobo"
+          },
+          "upcomingKobo": {
+            "type": "integer",
+            "description": "Left to pay on bills for a term that hasn't begun yet"
           }
         },
         "required": [
@@ -5672,7 +5925,8 @@
           "className",
           "expectedKobo",
           "collectedKobo",
-          "outstandingKobo"
+          "outstandingKobo",
+          "upcomingKobo"
         ]
       },
       "PaymentHistoryRow": {
@@ -9341,6 +9595,194 @@
         }
       }
     },
+    "/api/staff/me/signature": {
+      "get": {
+        "summary": "The caller's own signature image (staff only), printed on report cards they submit.",
+        "description": "Roles: ADMIN, BURSAR, TEACHER.",
+        "x-roles": [
+          "ADMIN",
+          "BURSAR",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSignature"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Upload or replace the caller's own signature. `dataUrl` must be a base64 PNG, JPEG or WebP data URL whose image is at most 2 MB (this route accepts a body up to 3 MB). The audit log never stores the image.",
+        "description": "Roles: ADMIN, BURSAR, TEACHER.",
+        "x-roles": [
+          "ADMIN",
+          "BURSAR",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dataUrl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dataUrl"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSignatureStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove the caller's own signature",
+        "description": "Roles: ADMIN, BURSAR, TEACHER.",
+        "x-roles": [
+          "ADMIN",
+          "BURSAR",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSignatureStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/staff/{id}": {
       "get": {
         "summary": "Get one staff member",
@@ -9654,6 +10096,24 @@
                       "$ref": "#/components/schemas/MustChangePasswordError"
                     }
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/school/contact": {
+      "get": {
+        "summary": "Public: the school's name, address, contact phone and contact email, as set on Settings — for the sign-in pages, report sheets and receipts. All null before the school is configured. Sent with Cache-Control: no-cache — revalidated (ETag) on every use, so a Settings edit shows at once.",
+        "description": "Public — no authentication required.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolContact"
                 }
               }
             }
@@ -11903,6 +12363,218 @@
         }
       }
     },
+    "/api/classes/{id}": {
+      "patch": {
+        "summary": "Edit a class's grade name, arm or order, or disable/re-enable it (`isActive`). Programme and category stay fixed. A disabled class keeps its history but takes no new enrollments, transfers or subject assignments. 409 if another class already has the grade name and arm.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "gradeName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "arm": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "order": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Class"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a class with no history, along with its subject and form-teacher assignments, timetable and fee items that never billed anyone (admission enquiries naming it lose that preference). 409 if anyone was ever enrolled in it, attendance was taken, scores were recorded or a fee item for it has billed students — disable it instead.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/classes/{id}/students": {
       "get": {
         "summary": "List students actively enrolled in a class. Defaults to the current academic session when academicSessionId is omitted. Returns { student, enrollment }[] rather than bare students — the enrollment carries the join date and status. Not readable by PARENT or STUDENT: a parent seeing every child in their child's class is a privacy decision nobody has made.",
@@ -12034,6 +12706,21 @@
                       "MADRASSAH"
                     ],
                     "default": "ACADEMIC"
+                  },
+                  "arabicName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "reportOrder": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 999
                   }
                 },
                 "required": [
@@ -12165,7 +12852,7 @@
     },
     "/api/subjects/{id}": {
       "patch": {
-        "summary": "Rename a subject. Same name rules as POST /api/subjects (trimmed, whitespace collapsed; 409 if another subject of the same type has the name, ignoring case and spacing). For an ACADEMIC subject, every EARLY_YEARS trait whose section matches the old name (ignoring case), in every session, moves to the new name in the same transaction — checklist items are tied to their subject by that heading text.",
+        "summary": "Rename a subject and/or disable or re-enable it (`isActive`; a disabled subject keeps its scores and results but can't be assigned to a class again). Same name rules as POST /api/subjects (trimmed, whitespace collapsed; 409 if another subject of the same type has the name, ignoring case and spacing). For an ACADEMIC subject, every EARLY_YEARS trait whose section matches the old name (ignoring case), in every session, moves to the new name in the same transaction — checklist items are tied to their subject by that heading text.",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -12195,11 +12882,26 @@
                   "name": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  },
+                  "arabicName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "reportOrder": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 999
                   }
                 },
-                "required": [
-                  "name"
-                ],
                 "additionalProperties": false
               }
             }
@@ -12215,6 +12917,91 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a subject with nothing recorded against it, along with its class assignments (and their timetable slots) and its place in subject templates — e.g. a duplicate. 409 if scores, results or session averages are recorded against it — disable it instead.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Validation failed",
@@ -14826,6 +15613,119 @@
         }
       }
     },
+    "/api/results/{studentId}/{termId}/class-teacher-signature": {
+      "get": {
+        "summary": "The class teacher's signature for a student's report card: the staff member who submitted the result, their uploaded signature (null if none) and when they submitted it (null while it's still a draft; a result can only be published once submitted, so a published one is always dated). Same visibility and fee withholding as GET /api/results/:studentId/:termId.",
+        "description": "ADMIN, the student's linked parent, the student themself, or a teacher currently assigned to their class.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "studentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "termId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ],
+              "default": "ACADEMIC"
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassTeacherSignature"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Withheld pending payment of an outstanding fee balance — see schema for details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequiredError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students/{id}/results": {
       "get": {
         "summary": "List a student's report-card results across terms, newest first",
@@ -14973,6 +15873,115 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ResultWithStudent"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/classes/{id}/results/{termId}/subject-stats": {
+      "get": {
+        "summary": "Per-subject class statistics for a term — the highest, average (2 dp) and lowest total score across the class, one row per subject. `programme` picks the card (default: the class's own). Figures are over SUBMITTED SubjectResults only, for the subjects assigned in the term's own session; a subject with none has nulls, count 0. 404 if the term doesn't exist.",
+        "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs the requested card: that class's form teacher for its own card (a regular class's Western card, a Madrasa group's Islamiyyah card) — not a subject teacher assigned to the class; a regular class's Islamiyyah subject teachers for its Islamiyyah card (programme=MADRASSAH), which the form teacher can't read.",
+        "x-roles": [
+          "ADMIN",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "termId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACADEMIC",
+                "MADRASSAH"
+              ]
+            },
+            "required": false,
+            "name": "programme",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClassSubjectStat"
                   }
                 }
               }
@@ -16316,7 +17325,7 @@
     },
     "/api/principal-comment-templates": {
       "get": {
-        "summary": "List the head of school's predefined comments, each for a range of report-card averages (inclusive). Every template covering a card's average is a suggestion; the first by `order` fills an empty principalComment when the card is published. An Early Years card has no average score, so it's matched on the child's average checklist rating as a % of four stars (★★★★ = 100%).",
+        "summary": "List the head of school's predefined comments, each for a range of report-card averages (inclusive). Every template covering a card's average is a suggestion; the first by `order` fills an empty principalComment when the card is published. An Early Years card has no average score, so it's matched on the child's average checklist rating as a % of the top grade (all A = 100%).",
         "description": "Roles: ADMIN.",
         "x-roles": [
           "ADMIN"
@@ -17173,9 +18182,69 @@
         }
       }
     },
+    "/api/early-years-grades": {
+      "get": {
+        "summary": "The Early Years A–D scale, best grade first (reference data, seeded by migration). An EARLY_YEARS rating stores a grade's `value`; an item with no rating is blank, i.e. not applicable this term.",
+        "description": "Roles: ADMIN, BURSAR, PARENT, STUDENT, TEACHER.",
+        "x-roles": [
+          "ADMIN",
+          "BURSAR",
+          "PARENT",
+          "STUDENT",
+          "TEACHER"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EarlyYearsGrade"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/classes/{id}/results/{termId}/ratings": {
       "put": {
-        "summary": "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. Ratings belong to one report card: `programme` picks it (default: the class's own programme). MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise).",
+        "summary": "Bulk upsert affective/psychomotor ratings for a class+term. Only while the targeted student's Result for this term is DRAFT — same rule as the class-teacher comment; rejects (409) the whole batch if any targeted student's result is no longer DRAFT. Appear on the result read once written. Ratings belong to one report card: `programme` picks it (default: the class's own programme). MADRASSAH on a regular class rates its Islamiyyah card — written by the class's Islamiyyah subject teachers, not the form teacher; a Madrasa group only has MADRASSAH (400 otherwise). Early Years checklist items take a `value` from GET /api/early-years-grades (A = 4 … D = 1); `value: null` clears one back to blank (not applicable this term). Other traits always need a value (400 on null).",
         "description": "Roles: ADMIN, TEACHER. ADMIN, or whoever runs that card: the form teacher for a class's own card (a regular class's Western card, a Madrasa group's Islamiyyah card); the class's Islamiyyah subject teachers for a regular class's Islamiyyah card (programme=MADRASSAH).",
         "x-roles": [
           "ADMIN",
@@ -17238,7 +18307,10 @@
                           "minLength": 1
                         },
                         "value": {
-                          "type": "integer",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
                           "minimum": 1,
                           "maximum": 5
                         },
@@ -18342,7 +19414,7 @@
     },
     "/api/fee-structures/{id}": {
       "patch": {
-        "summary": "Edit a fee structure's name, amount, or targeting (classId/gradeName — see the create route's own summary for the targeting rules; 400 if the edit would leave both set, whether both are set in this same request or one is set here and the other is already on the row from before). Never retroactively alters obligations already generated from it — only the next generate-obligations run sees the new amount or targeting. 409 if it would change programme, audience or gender after the structure has already billed someone — create a new structure instead, since the existing obligations can't be reconciled.",
+        "summary": "Edit a fee structure's name, amount, or targeting (classId/gradeName — see the create route's own summary for the targeting rules; 400 if the edit would leave both set, whether both are set in this same request or one is set here and the other is already on the row from before). Never retroactively alters obligations already generated from it — only the next generate-obligations run sees the new amount or targeting. 409 if it would change programme, audience or gender after the structure has already billed someone — create a new structure instead, since the existing obligations can't be reconciled. `isActive: false` disables it: it stops billing from the current term on — its bills for this term and later with no payment against them are removed; earlier terms' bills and any with a payment stay. `isActive: true` switches it back on (generate obligations again to bill).",
         "description": "Roles: ADMIN, BURSAR.",
         "x-roles": [
           "ADMIN",
@@ -18417,6 +19489,9 @@
                       "FEMALE",
                       null
                     ]
+                  },
+                  "isActive": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -18494,7 +19569,7 @@
         }
       },
       "delete": {
-        "summary": "Delete a fee structure. Refuses (409) if it already has generated obligations — deleting it would orphan the payment records against them.",
+        "summary": "Delete a fee item completely, with its bills. Refuses (409) once any payment (even one awaiting confirmation) is recorded against one of its bills — deleting would break past receipts; disable it instead (PATCH with isActive: false).",
         "description": "Roles: ADMIN, BURSAR.",
         "x-roles": [
           "ADMIN",

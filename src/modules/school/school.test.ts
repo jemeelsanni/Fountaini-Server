@@ -75,6 +75,42 @@ describe("GET /api/school", () => {
   });
 });
 
+describe("GET /api/school/contact", () => {
+  it("is public and returns nulls before the school is set up", async () => {
+    const res = await request(server).get("/api/school/contact");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ name: null, address: null, contactPhone: null, contactEmail: null });
+  });
+
+  it("returns only the contact fields, reflecting Settings edits, revalidated on every use", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    await request(server)
+      .post("/api/school")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "Fountain-I Academy", address: "#26, Tanke Iledu", contactPhone: "0810 011 9066" });
+    await request(server)
+      .patch("/api/school")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ contactPhone: "0810 011 9066, 0806 171 4270", contactEmail: "admin@fountaini.academy" });
+
+    const res = await request(server).get("/api/school/contact");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-cache");
+    expect(res.body).toEqual({
+      name: "Fountain-I Academy",
+      address: "#26, Tanke Iledu",
+      contactPhone: "0810 011 9066, 0806 171 4270",
+      contactEmail: "admin@fountaini.academy",
+    });
+  });
+
+  it("doesn't open the rest of /api/school to unauthenticated callers", async () => {
+    expect((await request(server).get("/api/school")).status).toBe(401);
+    expect((await request(server).get("/api/school/signature")).status).toBe(401);
+  });
+});
+
 describe("POST /api/school", () => {
   it("creates the singleton", async () => {
     const { token } = await createAdmin("admin@test.local");

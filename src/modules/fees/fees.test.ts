@@ -1151,3 +1151,109 @@ describe("when a bill becomes due", () => {
     expect(res.body.isDue).toBe(false);
   });
 });
+
+describe("disabling and deleting fee items", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  async function setupTermlyFee() {
+    const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const past = await prisma.term.create({
+      data: {
+        academicSessionId: session.id, name: "First Term", order: 1,
+        startDate: new Date(Date.now() - 120 * DAY), endDate: new Date(Date.now() - 30 * DAY),
+      },
+    });
+    const current = await prisma.term.create({
+      data: {
+        academicSessionId: session.id, name: "Second Term", order: 2,
+        startDate: new Date(Date.now() - 10 * DAY), endDate: new Date(Date.now() + 60 * DAY), isCurrent: true,
+      },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+    const structure = await prisma.feeStructure.create({
+      data: { name: "Uniform", category: "UNIFORM", classId: klass.id, academicSessionId: session.id, amountKobo: 50_000 },
+    });
+    const bill = (termId: string) =>
+      prisma.feeObligation.create({
+        data: {
+          studentId: student.id, feeStructureId: structure.id, academicSessionId: session.id, termId,
+          amountDueKobo: 50_000, status: "PENDING", createdByUserId: adminUser.id,
+        },
+      });
+    return { adminToken, structure, past: await bill(past.id), current: await bill(current.id) };
+  }
+
+  it("disabling keeps the item and earlier terms' bills, drops this term's unpaid bill, and stops new billing", async () => {
+    const { adminToken, structure, past, current } = await setupTermlyFee();
+
+    const res = await request(server)
+      .patch(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(res.status).toBe(200);
+    expect(res.body.isActive).toBe(false);
+    expect(await prisma.feeObligation.findUnique({ where: { id: past.id } })).not.toBeNull();
+    expect(await prisma.feeObligation.findUnique({ where: { id: current.id } })).toBeNull();
+
+    const generate = await request(server)
+      .post(`/api/fee-structures/${structure.id}/generate-obligations`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(generate.status).toBe(400);
+
+    const on = await request(server)
+      .patch(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ isActive: true });
+    expect(on.body.isActive).toBe(true);
+  });
+
+  it("disabling keeps this term's bill once a payment is recorded against it", async () => {
+    const { adminToken, structure, current } = await setupTermlyFee();
+    await request(server)
+      .post(`/api/fee-obligations/${current.id}/payments`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ amountKobo: 10_000, paymentDate: new Date().toISOString() });
+
+    await request(server)
+      .patch(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(await prisma.feeObligation.findUnique({ where: { id: current.id } })).not.toBeNull();
+  });
+
+  it("disabling keeps this term's waived bill — the waiver is a record, not an unpaid bill", async () => {
+    const { adminToken, structure, current } = await setupTermlyFee();
+    await prisma.feeObligation.update({ where: { id: current.id }, data: { status: "WAIVED" } });
+
+    await request(server)
+      .patch(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(await prisma.feeObligation.findUnique({ where: { id: current.id } })).toMatchObject({ status: "WAIVED" });
+  });
+
+  it("deletes an item with its unpaid bills, but refuses once a payment is recorded and points to disabling", async () => {
+    const { adminToken, structure, current } = await setupTermlyFee();
+    await request(server)
+      .post(`/api/fee-obligations/${current.id}/payments`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ amountKobo: 10_000, paymentDate: new Date().toISOString() });
+
+    const refused = await request(server)
+      .delete(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toMatch(/disable it instead/);
+
+    await prisma.payment.deleteMany({});
+    const deleted = await request(server)
+      .delete(`/api/fee-structures/${structure.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(deleted.status).toBe(204);
+    expect(await prisma.feeStructure.count()).toBe(0);
+    expect(await prisma.feeObligation.count()).toBe(0);
+  });
+});

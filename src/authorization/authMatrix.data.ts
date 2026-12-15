@@ -182,6 +182,7 @@ export const BESPOKE_ROUTE_KEYS: readonly string[] = [
   "GET /api/students/:id/scores",
   "GET /api/students/:id/madrassah-progress",
   "GET /api/results/:studentId/:termId",
+  "GET /api/results/:studentId/:termId/class-teacher-signature",
   "GET /api/students/:id/results",
   "GET /api/students/:id/fee-obligations",
   "GET /api/students/:id/payments",
@@ -201,6 +202,7 @@ export const BESPOKE_ROUTE_KEYS: readonly string[] = [
   "GET /api/classes/:id/timetable",
   "GET /api/classes/:id/students",
   "GET /api/classes/:id/results/:termId",
+  "GET /api/classes/:id/results/:termId/subject-stats",
   "PATCH /api/results/:id/class-teacher-comment",
   "PATCH /api/results/:id/early-years",
   "POST /api/results/:id/submit",
@@ -724,6 +726,10 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
       "GET /api/results/:studentId/:termId",
       `/api/results/${world.targetStudent.id}/${world.term.id}`,
     ),
+    studentScopeRow(
+      "GET /api/results/:studentId/:termId/class-teacher-signature",
+      `/api/results/${world.targetStudent.id}/${world.term.id}/class-teacher-signature`,
+    ),
     // Same canReadStudent gate as every studentScopeRow above — this
     // matrix's job is proving WHO gets past authorization, not what's
     // inside the list once they do. The finalized-only content filter is a
@@ -992,6 +998,18 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
           tokens: classTeacherCommentTokens,
         }),
     },
+    // Same canReadClassResults scope as GET /classes/:id/results/:termId
+    // above — reuses its case list and tokens.
+    {
+      name: "GET /api/classes/:id/results/:termId/subject-stats",
+      method: "get",
+      cases: CLASS_TEACHER_COMMENT_CASES,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/classes/${world.class.id}/results/${world.term.id}/subject-stats`,
+          tokens: classTeacherCommentTokens,
+        }),
+    },
     // canWriteClassRatings delegates directly to canReadClassResults — same
     // shape, same shared case list/tokens. targetResult is DRAFT, so this is
     // also exercising the "only while DRAFT" write path for real.
@@ -1098,6 +1116,16 @@ export async function buildBespokeRows(generics: GenericActors): Promise<MatrixR
       setup: () =>
         Promise.resolve({
           url: `/api/results/${world.disjointStudent.id}/${world.term.id}`,
+          tokens: { staffParent: world.staffParentToken },
+        }),
+    },
+    {
+      name: "GET /api/results/:studentId/:termId/class-teacher-signature",
+      method: "get",
+      cases: STAFF_PARENT_DENIED_DISJOINT_STUDENT,
+      setup: () =>
+        Promise.resolve({
+          url: `/api/results/${world.disjointStudent.id}/${world.term.id}/class-teacher-signature`,
           tokens: { staffParent: world.staffParentToken },
         }),
     },

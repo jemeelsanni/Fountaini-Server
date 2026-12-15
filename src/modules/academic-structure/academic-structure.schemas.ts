@@ -62,6 +62,22 @@ export const createClassSchema = z
   });
 export type CreateClassBody = z.infer<typeof createClassSchema>;
 
+/// programme and category stay fixed (enrollments and report templates
+/// follow them); a class in the wrong one is deleted or disabled and made
+/// again.
+export const updateClassSchema = z
+  .object({
+    gradeName: z.string().trim().min(1).optional(),
+    /// null removes the arm.
+    arm: z.string().trim().min(1).nullable().optional(),
+    order: z.coerce.number().int().nonnegative().optional(),
+    /// false disables the class (see Class.isActive); true re-enables it.
+    isActive: z.boolean().optional(),
+  })
+  .strict()
+  .refine((data) => Object.values(data).some((v) => v !== undefined), { message: "Nothing to update" });
+export type UpdateClassBody = z.infer<typeof updateClassSchema>;
+
 export const listClassStudentsQuerySchema = z.object({
   academicSessionId: z.string().min(1).optional(),
 });
@@ -77,12 +93,31 @@ export const createSubjectSchema = z.object({
     .transform((name) => name.replace(/\s+/g, " ")),
   code: z.string().trim().min(1),
   type: z.enum(["ACADEMIC", "MADRASSAH"]).default("ACADEMIC"),
+  /// Printed on the Islamiyyah report sheet; blank clears it.
+  arabicName: z
+    .string()
+    .trim()
+    .max(100)
+    .transform((v) => (v === "" ? null : v))
+    .nullable()
+    .optional(),
+  /// Print position on the Islamiyyah report sheet; null clears it.
+  reportOrder: z.number().int().min(1).max(999).nullable().optional(),
 });
 export type CreateSubjectBody = z.infer<typeof createSubjectSchema>;
 
 export const updateSubjectSchema = z
-  .object({ name: createSubjectSchema.shape.name })
-  .strict();
+  .object({
+    name: createSubjectSchema.shape.name.optional(),
+    /// false disables the subject (see Subject.isActive); true re-enables it.
+    isActive: z.boolean().optional(),
+    arabicName: createSubjectSchema.shape.arabicName,
+    reportOrder: createSubjectSchema.shape.reportOrder,
+  })
+  .strict()
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
+    message: "Nothing to update",
+  });
 export type UpdateSubjectBody = z.infer<typeof updateSubjectSchema>;
 
 export const createClassSubjectAssignmentSchema = z.object({

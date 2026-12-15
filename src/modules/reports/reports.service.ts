@@ -1,6 +1,7 @@
 import { Prisma } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { toNumber } from "../../lib/sqlNumeric.js";
+import { dueObligationSql } from "../fees/feeDue.js";
 import { getFeesSummary } from "../fees/fees.service.js";
 import { resolvePrimaryContactParent } from "../users/users.service.js";
 import type { PaymentHistoryQuery, ScopedReportQuery } from "./reports.schemas.js";
@@ -27,8 +28,11 @@ interface RawDefaulterRow {
 /// since it's identity resolution, not a kobo/count aggregate, and reusing
 /// the existing, already-correct helper beats a second implementation of
 /// "which parent is primary" in raw SQL.
+///
+/// Only bills that are due count (see feeDue.ts): a bill for a term that
+/// hasn't begun is upcoming, not owed, so it doesn't put anyone on the list.
 export async function getDefaultersReport(filter: ScopedReportQuery) {
-  const conditions: Prisma.Sql[] = [Prisma.sql`fo.status != 'WAIVED'`];
+  const conditions: Prisma.Sql[] = [Prisma.sql`fo.status != 'WAIVED'`, dueObligationSql()];
   if (filter.academicSessionId) {
     conditions.push(Prisma.sql`fo."academicSessionId" = ${filter.academicSessionId}`);
   }
@@ -86,7 +90,7 @@ export async function getDefaultersReport(filter: ScopedReportQuery) {
   );
 }
 
-/// expected/collected/outstanding per class — a deliberate subset of
+/// expected/collected/outstanding/upcoming per class — a deliberate subset of
 /// getFeesSummary's own byClass buckets (dropping pending/waived/the three
 /// status counts, which aren't this report's concern), not a second SQL
 /// implementation of the same aggregate.
@@ -99,6 +103,7 @@ export async function getCollectionsReport(filter: ScopedReportQuery) {
     expectedKobo: c.expectedKobo,
     collectedKobo: c.collectedKobo,
     outstandingKobo: c.outstandingKobo,
+    upcomingKobo: c.upcomingKobo,
   }));
 }
 
