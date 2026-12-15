@@ -14,7 +14,7 @@ import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { writeAuditLog } from "../audit/audit.service.js";
 import { dueObligationWhere } from "../fees/feeDue.js";
-import { withBalance } from "../fees/fees.service.js";
+import { nextTermFeesKobo, withBalance } from "../fees/fees.service.js";
 import { commentBankAverage, pickPrincipalComment } from "./principalComments.js";
 import { cardsForClass, enrollmentsForCard, subjectCardWhere } from "./reportCards.js";
 import type {
@@ -317,7 +317,17 @@ export async function getResultForStudentTerm(
     orderBy: [{ trait: { category: "asc" } }, { trait: { order: "asc" } }],
   });
 
-  return { ...result, ratings };
+  // The card's programme is its class's: a Madrasa group's card bills
+  // Madrasa fees, a regular class's cards the regular ones.
+  const enrollment = await prisma.enrollment.findUniqueOrThrow({
+    where: { id: result.enrollmentId },
+    select: { class: { select: { programme: true } } },
+  });
+  return {
+    ...result,
+    nextTermFeesKobo: await nextTermFeesKobo(studentId, termId, enrollment.class.programme),
+    ratings,
+  };
 }
 
 /// Same finalized-only visibility rule as getResultForStudentTerm above,

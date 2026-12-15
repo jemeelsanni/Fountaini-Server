@@ -408,6 +408,59 @@ function forRead(obligation: Prisma.FeeObligationGetPayload<{ include: typeof ob
   };
 }
 
+/// The term after `termId` on the calendar: the next one in its session,
+/// else the first term of the session that starts next. Null at the end.
+async function termAfter(termId: string) {
+  const term = await prisma.term.findUniqueOrThrow({
+    where: { id: termId },
+    select: { order: true, academicSessionId: true, academicSession: { select: { startDate: true } } },
+  });
+  const sameSession = await prisma.term.findFirst({
+    where: { academicSessionId: term.academicSessionId, order: { gt: term.order } },
+    orderBy: { order: "asc" },
+    select: { id: true, academicSessionId: true },
+  });
+  if (sameSession) {
+    return { ...sameSession, opensSession: false };
+  }
+  const nextSession = await prisma.term.findFirst({
+    where: { academicSession: { startDate: { gt: term.academicSession.startDate } } },
+    orderBy: [{ academicSession: { startDate: "asc" } }, { order: "asc" }],
+    select: { id: true, academicSessionId: true },
+  });
+  return nextSession && { ...nextSession, opensSession: true };
+}
+
+/// A report sheet's "Fees for next term": what's still owed on the
+/// student's fees for the term after `termId` — plus the next session's
+/// session-wide fees when that term opens a new session — counting only
+/// the card's own programme (a Madrasa group's Islamiyyah card prints the
+/// Madrasa fees, a regular class's cards the regular ones). On the current
+/// term's card this is the parent portal's "Upcoming" amount. Null when
+/// there's no next term or nothing has been billed for it yet.
+export async function nextTermFeesKobo(studentId: string, termId: string, programme: Programme) {
+  const next = await termAfter(termId);
+  if (!next) {
+    return null;
+  }
+  const obligations = await prisma.feeObligation.findMany({
+    where: {
+      studentId,
+      status: { not: "WAIVED" },
+      feeStructure: { programme },
+      OR: [
+        { termId: next.id },
+        ...(next.opensSession ? [{ termId: null, academicSessionId: next.academicSessionId }] : []),
+      ],
+    },
+    include: { payments: { where: { status: "CONFIRMED" } } },
+  });
+  if (obligations.length === 0) {
+    return null;
+  }
+  return obligations.map(withBalance).reduce((sum, o) => sum + Math.max(o.outstandingKobo, 0), 0);
+}
+
 export async function listObligationsForStudent(studentId: string) {
   const obligations = await prisma.feeObligation.findMany({
     where: { studentId },

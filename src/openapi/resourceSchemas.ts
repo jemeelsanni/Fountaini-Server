@@ -829,6 +829,12 @@ export const RatingWithTraitSchema = RatingSchema.omit({ traitId: true })
 /// this term's affective/psychomotor ratings, ordered category then order
 /// (so a client can render the two blocks directly without re-sorting).
 export const ResultWithRatingsSchema = ResultSchema.extend({
+  nextTermFeesKobo: kobo().nullable().openapi({
+    description:
+      "The report sheet's \"Fees for next term\": still owed on the student's fees for the term after this " +
+      "one (plus the next session's session-wide fees when that term opens a new session), this card's " +
+      "programme only. Null when there's no next term or nothing has been billed for it yet.",
+  }),
   ratings: z.array(RatingWithTraitSchema),
 }).openapi("ResultWithRatings");
 

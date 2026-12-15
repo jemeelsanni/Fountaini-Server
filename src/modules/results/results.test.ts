@@ -1783,3 +1783,77 @@ describe("submit for review / return to draft", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("GET /api/results/:studentId/:termId — nextTermFeesKobo (report sheet's \"Fees for next term\")", () => {
+  async function bill(
+    studentId: string,
+    academicSessionId: string,
+    termId: string | null,
+    amountKobo: number,
+    programme: "ACADEMIC" | "MADRASSAH" = "ACADEMIC",
+  ) {
+    const structure = await prisma.feeStructure.create({
+      data: { name: `Fee ${amountKobo}`, category: "TUITION", academicSessionId, termId, amountKobo, programme },
+    });
+    return prisma.feeObligation.create({
+      data: { studentId, feeStructureId: structure.id, academicSessionId, termId, amountDueKobo: amountKobo, createdByUserId: "seed" },
+    });
+  }
+
+  it("is what's still owed for the following term, this card's programme only; null after the last term", async () => {
+    const { token, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const first = await createTermForSession(session.id, "First Term", 1);
+    const second = await prisma.term.create({
+      data: { academicSessionId: session.id, name: "Second Term", order: 2, startDate: new Date("2027-01-05"), endDate: new Date("2027-04-01") },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    for (const term of [first, second]) {
+      await prisma.result.create({ data: { studentId: student.id, enrollmentId: enrollment.id, termId: term.id, status: "DRAFT" } });
+    }
+
+    const tuition = await bill(student.id, session.id, second.id, 8_000_000);
+    await bill(student.id, session.id, second.id, 500_000);
+    await bill(student.id, session.id, second.id, 9_999_900, "MADRASSAH"); // another card's fees
+    await bill(student.id, session.id, first.id, 1_234_500); // this term's own fees
+    // ₦20,000 already paid ahead on next term's tuition.
+    await prisma.payment.create({
+      data: {
+        feeObligationId: tuition.id,
+        amountKobo: 2_000_000,
+        method: "BANK_TRANSFER",
+        paymentDate: new Date(),
+        status: "CONFIRMED",
+        recordedByUserId: adminUser.id,
+      },
+    });
+
+    const get = (termId: string) =>
+      request(server).get(`/api/results/${student.id}/${termId}`).set("Authorization", `Bearer ${token}`);
+    expect((await get(first.id)).body.nextTermFeesKobo).toBe(6_500_000);
+    expect((await get(second.id)).body.nextTermFeesKobo).toBeNull();
+  });
+
+  it("crosses into the next session, adding its session-wide fees", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const third = await createTermForSession(session.id, "Third Term", 3);
+    const nextSession = await prisma.academicSession.create({
+      data: { name: "2027/2028", startDate: new Date("2027-09-01"), endDate: new Date("2028-07-31") },
+    });
+    const nextFirst = await prisma.term.create({
+      data: { academicSessionId: nextSession.id, name: "First Term", order: 1, startDate: new Date("2027-09-06"), endDate: new Date("2027-12-15") },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    const enrollment = await enrollStudent(student.id, klass.id, session.id);
+    await prisma.result.create({ data: { studentId: student.id, enrollmentId: enrollment.id, termId: third.id, status: "DRAFT" } });
+    await bill(student.id, nextSession.id, nextFirst.id, 8_000_000);
+    await bill(student.id, nextSession.id, null, 1_500_000); // registration for the new session
+
+    const res = await request(server).get(`/api/results/${student.id}/${third.id}`).set("Authorization", `Bearer ${token}`);
+    expect(res.body.nextTermFeesKobo).toBe(9_500_000);
+  });
+});
