@@ -51,6 +51,7 @@ ratingsRouter.post(
   controller.deactivateTrait,
 );
 ratingsRouter.get("/rating-scale", requireRole(...ALL_ROLES), controller.listRatingScale);
+ratingsRouter.get("/early-years-grades", requireRole(...ALL_ROLES), controller.listEarlyYearsGrades);
 
 ratingsRouter.put(
   "/classes/:id/results/:termId/ratings",

@@ -7,6 +7,7 @@ import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { toNumber } from "../../lib/sqlNumeric.js";
 import { createNotification } from "../notifications/notifications.service.js";
+import { dueObligationSql, isObligationDue } from "./feeDue.js";
 import { getSchool } from "../school/school.service.js";
 import type {
   CreateFeeStructureBody,
@@ -118,22 +119,59 @@ export async function updateFeeStructure(id: string, input: UpdateFeeStructureBo
     await assertTargetInProgramme(mergedClassId, mergedGradeName, input.programme ?? structure.programme);
   }
 
+  // Disabling stops the item billing from the current term on: its bills
+  // for this term and later that nothing has been paid against go, with
+  // it. Earlier terms' bills, any with a payment (even one awaiting
+  // confirmation) and any waived one stay — they're history, and still
+  // owed, receipted or a recorded waiver.
+  if (input.isActive === false && structure.isActive) {
+    return prisma.$transaction(async (tx) => {
+      await tx.feeObligation.deleteMany({ where: { feeStructureId: id, ...unpaidFromCurrentTermOn() } });
+      return tx.feeStructure.update({ where: { id }, data: input });
+    });
+  }
+
   return prisma.feeStructure.update({ where: { id }, data: input });
 }
 
+/// A bill with no payment of any kind against it, for a term (or, for a
+/// session-wide fee, a session) that hasn't ended yet. Never a WAIVED one:
+/// a waiver has no payments either, but it's a record of a decision, kept
+/// on the statement and in the fee history.
+function unpaidFromCurrentTermOn(now = new Date()): Prisma.FeeObligationWhereInput {
+  const notEnded = { OR: [{ isCurrent: true }, { endDate: { gte: now } }] };
+  return {
+    status: { not: "WAIVED" },
+    payments: { none: {} },
+    OR: [
+      { termId: { not: null }, term: notEnded },
+      { termId: null, academicSession: notEnded },
+    ],
+  };
+}
+
+/// Removes a fee item completely, with its bills — only while nothing has
+/// been paid against any of them. Once a payment is recorded (even one
+/// awaiting confirmation), deleting would break its receipt and the
+/// student's statement, so it's refused: disable the item instead.
 export async function deleteFeeStructure(id: string) {
-  const structure = await prisma.feeStructure.findUnique({ where: { id } });
-  if (!structure) {
-    throw AppError.notFound("Fee structure not found");
-  }
-  const obligationCount = await prisma.feeObligation.count({ where: { feeStructureId: id } });
-  if (obligationCount > 0) {
-    throw AppError.conflict(
-      "This fee structure already has generated obligations and cannot be deleted — " +
-        "deleting it would orphan the payment records against those obligations.",
-    );
-  }
-  await prisma.feeStructure.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    const structure = await tx.feeStructure.findUnique({ where: { id } });
+    if (!structure) {
+      throw AppError.notFound("Fee structure not found");
+    }
+    const payments = await tx.payment.count({ where: { feeObligation: { feeStructureId: id } } });
+    if (payments > 0) {
+      throw AppError.conflict(
+        `"${structure.name}" has ${payments} payment${payments === 1 ? "" : "s"} recorded against it, so it ` +
+          "can't be deleted without breaking past receipts — disable it instead. A disabled fee item stops " +
+          "billing from the current term on and keeps its payment history.",
+        { payments },
+      );
+    }
+    await tx.feeObligation.deleteMany({ where: { feeStructureId: id } });
+    await tx.feeStructure.delete({ where: { id } });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +308,9 @@ export async function generateObligations(feeStructureId: string, actorUserId: s
   if (!feeStructure) {
     throw AppError.notFound("Fee structure not found");
   }
+  if (!feeStructure.isActive) {
+    throw AppError.badRequest("This fee item is disabled — switch it back on to bill students");
+  }
 
   // Resolved fresh here, at generation time, not baked in at creation —
   // this is what makes a class added to a gradeName after the structure
@@ -390,24 +431,94 @@ export function withBalance<T extends { amountDueKobo: number; payments: { amoun
   return { ...obligation, totalPaidKobo, outstandingKobo: obligation.amountDueKobo - totalPaidKobo };
 }
 
+const periodSelect = { select: { startDate: true, isCurrent: true } } as const;
+const obligationReadInclude = {
+  feeStructure: true,
+  payments: { where: { status: "CONFIRMED" } },
+  term: { select: { id: true, name: true, order: true, startDate: true, isCurrent: true } },
+  academicSession: periodSelect,
+} satisfies Prisma.FeeObligationInclude;
+
+function forRead(obligation: Prisma.FeeObligationGetPayload<{ include: typeof obligationReadInclude }>) {
+  const { academicSession: _session, term, ...rest } = obligation;
+  return {
+    ...withBalance(rest),
+    term: term ? { id: term.id, name: term.name, order: term.order, startDate: term.startDate } : null,
+    isDue: isObligationDue(obligation),
+  };
+}
+
+/// The term after `termId` on the calendar: the next one in its session,
+/// else the first term of the session that starts next. Null at the end.
+async function termAfter(termId: string) {
+  const term = await prisma.term.findUniqueOrThrow({
+    where: { id: termId },
+    select: { order: true, academicSessionId: true, academicSession: { select: { startDate: true } } },
+  });
+  const sameSession = await prisma.term.findFirst({
+    where: { academicSessionId: term.academicSessionId, order: { gt: term.order } },
+    orderBy: { order: "asc" },
+    select: { id: true, academicSessionId: true },
+  });
+  if (sameSession) {
+    return { ...sameSession, opensSession: false };
+  }
+  const nextSession = await prisma.term.findFirst({
+    where: { academicSession: { startDate: { gt: term.academicSession.startDate } } },
+    orderBy: [{ academicSession: { startDate: "asc" } }, { order: "asc" }],
+    select: { id: true, academicSessionId: true },
+  });
+  return nextSession && { ...nextSession, opensSession: true };
+}
+
+/// A report sheet's "Fees for next term": what's still owed on the
+/// student's fees for the term after `termId` — plus the next session's
+/// session-wide fees when that term opens a new session — counting only
+/// the card's own programme (a Madrasa group's Islamiyyah card prints the
+/// Madrasa fees, a regular class's cards the regular ones). On the current
+/// term's card this is the parent portal's "Upcoming" amount. Null when
+/// there's no next term or nothing has been billed for it yet.
+export async function nextTermFeesKobo(studentId: string, termId: string, programme: Programme) {
+  const next = await termAfter(termId);
+  if (!next) {
+    return null;
+  }
+  const obligations = await prisma.feeObligation.findMany({
+    where: {
+      studentId,
+      status: { not: "WAIVED" },
+      feeStructure: { programme },
+      OR: [
+        { termId: next.id },
+        ...(next.opensSession ? [{ termId: null, academicSessionId: next.academicSessionId }] : []),
+      ],
+    },
+    include: { payments: { where: { status: "CONFIRMED" } } },
+  });
+  if (obligations.length === 0) {
+    return null;
+  }
+  return obligations.map(withBalance).reduce((sum, o) => sum + Math.max(o.outstandingKobo, 0), 0);
+}
+
 export async function listObligationsForStudent(studentId: string) {
   const obligations = await prisma.feeObligation.findMany({
     where: { studentId },
-    include: { feeStructure: true, payments: { where: { status: "CONFIRMED" } } },
+    include: obligationReadInclude,
     orderBy: { createdAt: "desc" },
   });
-  return obligations.map(withBalance);
+  return obligations.map(forRead);
 }
 
 export async function getFeeObligationById(id: string) {
   const obligation = await prisma.feeObligation.findUnique({
     where: { id },
-    include: { feeStructure: true, payments: { where: { status: "CONFIRMED" } } },
+    include: obligationReadInclude,
   });
   if (!obligation) {
     throw AppError.notFound("Fee obligation not found");
   }
-  return withBalance(obligation);
+  return forRead(obligation);
 }
 
 export async function updateObligation(id: string, input: UpdateFeeObligationBody) {
@@ -781,6 +892,8 @@ interface RawClassBucketRow {
   unpaidCount: bigint | number | string;
   collectedKobo: bigint | number | string;
   pendingKobo: bigint | number | string;
+  upcomingExpectedKobo: bigint | number | string;
+  upcomingCollectedKobo: bigint | number | string;
 }
 
 /// Field names deliberately avoid "pending" on the FeeObligation side and
@@ -794,6 +907,7 @@ export interface FeesSummaryBuckets {
   collectedKobo: number;
   pendingKobo: number;
   outstandingKobo: number;
+  upcomingKobo: number;
   waivedKobo: number;
   fullyPaidCount: number;
   partiallyPaidCount: number;
@@ -803,6 +917,9 @@ export interface FeesSummaryBuckets {
 function bucketsFromRow(row: RawClassBucketRow): FeesSummaryBuckets {
   const expectedKobo = toNumber(row.expectedKobo);
   const collectedKobo = toNumber(row.collectedKobo);
+  // Bills for a term that hasn't begun yet (see feeDue.ts) are upcoming,
+  // not owed: what's left on them is reported apart from outstandingKobo.
+  const upcomingKobo = Math.max(toNumber(row.upcomingExpectedKobo) - toNumber(row.upcomingCollectedKobo), 0);
   return {
     expectedKobo,
     collectedKobo,
@@ -811,7 +928,9 @@ function bucketsFromRow(row: RawClassBucketRow): FeesSummaryBuckets {
     // claimed-but-unconfirmed payment is neither collected nor outstanding,
     // it's its own bucket above. Folding it into either one is exactly the
     // mistake that makes this dashboard stop matching the bank statement.
-    outstandingKobo: expectedKobo - collectedKobo,
+    // Nor is an upcoming bill: expected − collected = outstanding + upcoming.
+    outstandingKobo: expectedKobo - collectedKobo - upcomingKobo,
+    upcomingKobo,
     waivedKobo: toNumber(row.waivedKobo),
     fullyPaidCount: toNumber(row.fullyPaidCount),
     partiallyPaidCount: toNumber(row.partiallyPaidCount),
@@ -826,6 +945,7 @@ function sumBuckets(rows: FeesSummaryBuckets[]): FeesSummaryBuckets {
       collectedKobo: acc.collectedKobo + r.collectedKobo,
       pendingKobo: acc.pendingKobo + r.pendingKobo,
       outstandingKobo: acc.outstandingKobo + r.outstandingKobo,
+      upcomingKobo: acc.upcomingKobo + r.upcomingKobo,
       waivedKobo: acc.waivedKobo + r.waivedKobo,
       fullyPaidCount: acc.fullyPaidCount + r.fullyPaidCount,
       partiallyPaidCount: acc.partiallyPaidCount + r.partiallyPaidCount,
@@ -836,6 +956,7 @@ function sumBuckets(rows: FeesSummaryBuckets[]): FeesSummaryBuckets {
       collectedKobo: 0,
       pendingKobo: 0,
       outstandingKobo: 0,
+      upcomingKobo: 0,
       waivedKobo: 0,
       fullyPaidCount: 0,
       partiallyPaidCount: 0,
@@ -883,7 +1004,7 @@ export async function getFeesSummary(filter: FeesSummaryFilter) {
 
   const rows = await prisma.$queryRaw<RawClassBucketRow[]>`
     WITH obligation_scope AS (
-      SELECT fo.id, fo."amountDueKobo", fo.status, e."classId"
+      SELECT fo.id, fo."amountDueKobo", fo.status, e."classId", ${dueObligationSql()} AS "isDue"
       FROM "FeeObligation" fo
       JOIN "Enrollment" e
         ON e."studentId" = fo."studentId"
@@ -895,6 +1016,7 @@ export async function getFeesSummary(filter: FeesSummaryFilter) {
         "classId",
         COALESCE(SUM(CASE WHEN status != 'WAIVED' THEN "amountDueKobo" ELSE 0 END), 0) AS "expectedKobo",
         COALESCE(SUM(CASE WHEN status = 'WAIVED' THEN "amountDueKobo" ELSE 0 END), 0) AS "waivedKobo",
+        COALESCE(SUM(CASE WHEN status != 'WAIVED' AND NOT "isDue" THEN "amountDueKobo" ELSE 0 END), 0) AS "upcomingExpectedKobo",
         COUNT(*) FILTER (WHERE status = 'PAID') AS "fullyPaidCount",
         COUNT(*) FILTER (WHERE status = 'PARTIALLY_PAID') AS "partiallyPaidCount",
         COUNT(*) FILTER (WHERE status = 'PENDING') AS "unpaidCount"
@@ -905,7 +1027,8 @@ export async function getFeesSummary(filter: FeesSummaryFilter) {
       SELECT
         os."classId",
         COALESCE(SUM(CASE WHEN p.status = 'CONFIRMED' THEN p."amountKobo" ELSE 0 END), 0) AS "collectedKobo",
-        COALESCE(SUM(CASE WHEN p.status = 'PENDING' THEN p."amountKobo" ELSE 0 END), 0) AS "pendingKobo"
+        COALESCE(SUM(CASE WHEN p.status = 'PENDING' THEN p."amountKobo" ELSE 0 END), 0) AS "pendingKobo",
+        COALESCE(SUM(CASE WHEN p.status = 'CONFIRMED' AND os.status != 'WAIVED' AND NOT os."isDue" THEN p."amountKobo" ELSE 0 END), 0) AS "upcomingCollectedKobo"
       FROM obligation_scope os
       JOIN "Payment" p ON p."feeObligationId" = os.id
       GROUP BY os."classId"
@@ -914,7 +1037,9 @@ export async function getFeesSummary(filter: FeesSummaryFilter) {
       cls.id AS "classId", cls."gradeName", cls.arm,
       oa."expectedKobo", oa."waivedKobo", oa."fullyPaidCount", oa."partiallyPaidCount", oa."unpaidCount",
       COALESCE(pa."collectedKobo", 0) AS "collectedKobo",
-      COALESCE(pa."pendingKobo", 0) AS "pendingKobo"
+      COALESCE(pa."pendingKobo", 0) AS "pendingKobo",
+      oa."upcomingExpectedKobo",
+      COALESCE(pa."upcomingCollectedKobo", 0) AS "upcomingCollectedKobo"
     FROM obligation_agg oa
     JOIN "Class" cls ON cls.id = oa."classId"
     LEFT JOIN payment_agg pa ON pa."classId" = oa."classId"

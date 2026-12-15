@@ -15,6 +15,10 @@ export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/auth/forgot-password",
   "POST /api/auth/reset-password",
   "POST /api/admission-enquiries",
+  // The school's name, address, phone and email — what the sign-in pages
+  // show before anyone can sign in. Nothing beyond what's printed on every
+  // report card and receipt.
+  "GET /api/school/contact",
   // /api/docs itself is exempt from needing an entry here at all — it's
   // mounted via router.use(), which the route-guard inventory walker never
   // sees (only router.get/post/etc. produce a discoverable Route). Only

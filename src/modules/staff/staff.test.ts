@@ -5,6 +5,7 @@ import { createApp } from "../../app.js";
 import { prisma } from "../../db/client.js";
 import { createAdmin, createCurrentAcademicSession, createTeacher } from "../../test/factories.js";
 import { resetDb } from "../../test/resetDb.js";
+import { waitForAuditLog } from "../../test/waitForAuditLog.js";
 import { waitForNotification } from "../../test/waitForNotification.js";
 
 const app = createApp();
@@ -132,5 +133,58 @@ describe("GET /api/staff/:id", () => {
 
     const res = await request(server).get(`/api/staff/${staff.id}`).set("Authorization", `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
+  });
+});
+
+describe("GET/PUT/DELETE /api/staff/me/signature", () => {
+  const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const pngDataUrl = (size: number) =>
+    `data:image/png;base64,${Buffer.concat([PNG_HEADER, Buffer.alloc(size - PNG_HEADER.length)]).toString("base64")}`;
+
+  it("lets a teacher upload, read, replace and remove their own signature", async () => {
+    const { token, staff } = await createTeacher("teacher@test.local");
+    const auth = { Authorization: `Bearer ${token}` };
+
+    expect((await request(server).get("/api/staff/me/signature").set(auth)).body).toEqual({ signature: null });
+
+    const big = pngDataUrl(1024 * 1024);
+    const put = await request(server).put("/api/staff/me/signature").set(auth).send({ dataUrl: big });
+    expect(put.status).toBe(200);
+    expect(put.body).toEqual({ id: staff.id, hasSignature: true });
+    expect(await waitForAuditLog("StaffSignature", staff.id, "STAFF_SIGNATURE_SET")).not.toBeNull();
+    expect((await request(server).get("/api/staff/me/signature").set(auth)).body).toEqual({ signature: big });
+
+    const small = pngDataUrl(2048);
+    await request(server).put("/api/staff/me/signature").set(auth).send({ dataUrl: small });
+    expect((await request(server).get("/api/staff/me/signature").set(auth)).body).toEqual({ signature: small });
+
+    const del = await request(server).delete("/api/staff/me/signature").set(auth);
+    expect(del.body).toEqual({ id: staff.id, hasSignature: false });
+    expect(await waitForAuditLog("StaffSignature", staff.id, "STAFF_SIGNATURE_CLEARED")).not.toBeNull();
+    expect((await request(server).get("/api/staff/me/signature").set(auth)).body).toEqual({ signature: null });
+  });
+
+  it("keeps each teacher's signature separate", async () => {
+    const a = await createTeacher("a@test.local");
+    const b = await createTeacher("b@test.local");
+    await request(server).put("/api/staff/me/signature").set("Authorization", `Bearer ${a.token}`).send({ dataUrl: pngDataUrl(1024) });
+
+    const read = await request(server).get("/api/staff/me/signature").set("Authorization", `Bearer ${b.token}`);
+    expect(read.body).toEqual({ signature: null });
+  });
+
+  it("rejects something that isn't an image", async () => {
+    const { token } = await createTeacher("teacher@test.local");
+    const res = await request(server)
+      .put("/api/staff/me/signature")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dataUrl: `data:image/png;base64,${Buffer.from("not an image").toString("base64")}` });
+    expect(res.status).toBe(400);
+  });
+
+  it("is 404 for an account with no staff record", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const res = await request(server).get("/api/staff/me/signature").set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(404);
   });
 });

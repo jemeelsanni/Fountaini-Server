@@ -57,6 +57,9 @@ export const updateFeeStructureSchema = z
     audience: feeAudienceSchema.optional(),
     // null clears it back to "everyone".
     gender: genderSchema.nullable().optional(),
+    /// false disables the fee item: it stops billing from the current term
+    /// on, keeping its payment history; true switches it back on.
+    isActive: z.boolean().optional(),
   })
   .refine((data) => targetsAtMostOne(data.classId ?? undefined, data.gradeName ?? undefined), {
     message: "A fee structure may target a specific class or a grade level, not both",

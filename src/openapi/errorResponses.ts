@@ -27,6 +27,9 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "POST /api/academic-sessions",
   "POST /api/academic-sessions/:id/terms",
   "POST /api/classes",
+  "PATCH /api/classes/:id",
+  "DELETE /api/classes/:id",
+  "DELETE /api/subjects/:id",
   "POST /api/subjects",
   "PATCH /api/subjects/:id",
   "POST /api/class-subject-assignments",
@@ -79,6 +82,7 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
 /// property of the route itself.
 export const PAYMENT_REQUIRED_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "GET /api/results/:studentId/:termId",
+  "GET /api/results/:studentId/:termId/class-teacher-signature",
   "GET /api/session-results/:studentId/:academicSessionId",
 ]);
 

@@ -7,6 +7,7 @@ import {
 } from "../../../generated/prisma/index.js";
 import { env } from "../../config/env.js";
 import { prisma } from "../../db/client.js";
+import { dueObligationWhere } from "../fees/feeDue.js";
 import { ConsoleNotificationProvider } from "./providers/ConsoleNotificationProvider.js";
 import type { NotificationProvider } from "./providers/NotificationProvider.js";
 import { ResendNotificationProvider } from "./providers/ResendNotificationProvider.js";
@@ -311,7 +312,8 @@ export async function markAllNotificationsRead(userId: string) {
 /// deliberately not built here.
 export async function triggerFeeReminders(academicSessionId?: string) {
   const obligations = await prisma.feeObligation.findMany({
-    where: { status: { in: ["PENDING", "PARTIALLY_PAID"] }, academicSessionId },
+    // Due bills only — no reminder for a term that hasn't begun.
+    where: { status: { in: ["PENDING", "PARTIALLY_PAID"] }, academicSessionId, ...dueObligationWhere() },
     include: {
       student: { include: { parents: { include: { parent: true } } } },
       feeStructure: true,

@@ -467,6 +467,7 @@ export async function createEnrollment(studentId: string, input: CreateEnrollmen
   if (!student) throw AppError.notFound("Student not found");
   if (!klass) throw AppError.notFound("Class not found");
   if (!session) throw AppError.notFound("Academic session not found");
+  if (!klass.isActive) throw AppError.badRequest("This class is disabled and takes no new students");
 
   // One enrollment per programme per session: a student can be in a
   // regular class and a Weekday Madrasa group at once, never two of either.
@@ -542,6 +543,9 @@ export async function transferStudent(studentId: string, newClassId: string, act
   const newClass = await prisma.class.findUnique({ where: { id: newClassId } });
   if (!newClass) {
     throw AppError.notFound("Class not found");
+  }
+  if (!newClass.isActive) {
+    throw AppError.badRequest("This class is disabled and takes no new students");
   }
 
   const enrollment = await prisma.enrollment.findFirst({

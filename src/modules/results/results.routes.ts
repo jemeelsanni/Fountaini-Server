@@ -63,6 +63,14 @@ resultsRouter.get(
   controller.getResultForStudentTerm,
 );
 resultsRouter.get(
+  "/results/:studentId/:termId/class-teacher-signature",
+  validate({ params: studentTermParamsSchema, query: programmeQuerySchema }),
+  requireScope((principal, req) =>
+    canReadStudent(principal, (req.params as unknown as StudentTermParams).studentId),
+  ),
+  controller.getClassTeacherSignature,
+);
+resultsRouter.get(
   "/students/:id/results",
   validate({ params: idParamsSchema, query: listResultsForStudentQuerySchema }),
   requireScope((principal, req) => canReadStudent(principal, (req.params as unknown as IdParams).id)),
@@ -77,6 +85,16 @@ resultsRouter.get(
     return canReadClassResults(principal, id, termId, (req.validatedQuery as ClassResultsQuery).programme);
   }),
   controller.listResultsForClass,
+);
+resultsRouter.get(
+  "/classes/:id/results/:termId/subject-stats",
+  requireRole("ADMIN", "TEACHER"),
+  validate({ params: classTermParamsSchema, query: classResultsQuerySchema }),
+  requireScope((principal, req) => {
+    const { id, termId } = req.params as unknown as ClassTermParams;
+    return canReadClassResults(principal, id, termId, (req.validatedQuery as ClassResultsQuery).programme);
+  }),
+  controller.getClassSubjectStats,
 );
 // Whole-school release for a term — Admin → Results' "Publish all". The
 // summary shows what will (SUBMITTED) and won't (DRAFT) be published;

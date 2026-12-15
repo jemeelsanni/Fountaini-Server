@@ -44,6 +44,17 @@ export async function getSchool() {
   return withSignatureFlag(school);
 }
 
+/// The public contact card: what the login page, report sheets and receipts
+/// print. Only the four fields an admin types on Settings — never ids,
+/// timestamps or the signature. Nulls (not a 404) before the school is set
+/// up, so an unauthenticated page can render without an error state.
+export async function getSchoolContact() {
+  const school = await prisma.school.findFirst({
+    select: { name: true, address: true, contactPhone: true, contactEmail: true },
+  });
+  return school ?? { name: null, address: null, contactPhone: null, contactEmail: null };
+}
+
 export async function getHeadSignature() {
   const school = await prisma.school.findFirst({ select: { headSignature: true } });
   if (!school) {
@@ -75,7 +86,10 @@ export function updateSchool(input: UpdateSchoolBody) {
   return updateSingleton(input);
 }
 
-export async function setHeadSignature(dataUrl: string) {
+/// Checks a signature upload — a PNG, JPEG or WebP data URL of at most
+/// 2 MB whose bytes really are that type — and returns it trimmed. Shared
+/// by the head's signature and each staff member's (staff.service.ts).
+export function validSignatureDataUrl(dataUrl: string) {
   const match = SIGNATURE_DATA_URL.exec(dataUrl.trim());
   if (!match) {
     throw AppError.badRequest(
@@ -90,7 +104,11 @@ export async function setHeadSignature(dataUrl: string) {
   if (!SIGNATURE_MAGIC[type]?.(bytes)) {
     throw AppError.badRequest(`Signature data is not a valid ${type.toUpperCase()} image`);
   }
-  return updateSingleton({ headSignature: dataUrl.trim() });
+  return dataUrl.trim();
+}
+
+export async function setHeadSignature(dataUrl: string) {
+  return updateSingleton({ headSignature: validSignatureDataUrl(dataUrl) });
 }
 
 export function clearHeadSignature() {

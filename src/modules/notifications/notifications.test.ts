@@ -107,6 +107,48 @@ describe("fee reminder trigger", () => {
   });
 });
 
+describe("fee reminders and terms that haven't begun", () => {
+  it("doesn't remind about a bill for a term that hasn't begun", async () => {
+    const { token: adminToken, user: adminUser } = await createAdmin("admin@test.local");
+    const session = await createCurrentAcademicSession("2026/2027");
+    const nextTerm = await prisma.term.create({
+      data: {
+        academicSessionId: session.id,
+        name: "Second Term",
+        order: 2,
+        startDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        endDate: new Date(Date.now() + 120 * 24 * 60 * 60 * 1000),
+      },
+    });
+    const klass = await createClass("JSS1", "A");
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+    const { parent } = await createParent("parent@test.local");
+    await prisma.studentParent.create({ data: { parentId: parent.id, studentId: student.id, relationship: "MOTHER" } });
+    const structure = await prisma.feeStructure.create({
+      data: { name: "Second Term tuition", category: "TUITION", classId: klass.id, academicSessionId: session.id, termId: nextTerm.id, amountKobo: 100_000 },
+    });
+    await prisma.feeObligation.create({
+      data: {
+        studentId: student.id,
+        feeStructureId: structure.id,
+        academicSessionId: session.id,
+        termId: nextTerm.id,
+        amountDueKobo: 100_000,
+        status: "PENDING",
+        createdByUserId: adminUser.id,
+      },
+    });
+
+    const res = await request(server)
+      .post("/api/notifications/fee-reminders/trigger")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ academicSessionId: session.id });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(0);
+  });
+});
+
 describe("payment confirmation notification", () => {
   it("automatically notifies the linked parent when a payment is confirmed", async () => {
     const { token: adminToken } = await createAdmin("admin@test.local");

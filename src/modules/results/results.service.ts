@@ -13,7 +13,8 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
 import { fireAndForget } from "../../lib/fireAndForget.js";
 import { writeAuditLog } from "../audit/audit.service.js";
-import { withBalance } from "../fees/fees.service.js";
+import { dueObligationWhere } from "../fees/feeDue.js";
+import { nextTermFeesKobo, withBalance } from "../fees/fees.service.js";
 import { commentBankAverage, pickPrincipalComment } from "./principalComments.js";
 import { cardsForClass, enrollmentsForCard, subjectCardWhere } from "./reportCards.js";
 import type {
@@ -99,7 +100,9 @@ async function getOutstandingWithholdingForSession(
   academicSessionId: string,
 ): Promise<Withholding | null> {
   const obligations = await prisma.feeObligation.findMany({
-    where: { studentId, academicSessionId, status: { notIn: ["PAID", "WAIVED"] } },
+    // Due bills only: a term that hasn't begun yet doesn't hold back the
+    // year's result (see dueObligationWhere).
+    where: { studentId, academicSessionId, status: { notIn: ["PAID", "WAIVED"] }, ...dueObligationWhere() },
     include: { payments: { where: { status: "CONFIRMED" } } },
   });
   if (obligations.length === 0) {
@@ -270,21 +273,11 @@ async function computeCardForClass(
   return prisma.result.findMany({ where: { studentId: { in: studentIds }, termId: term.id, programme } });
 }
 
-/// The finalized-only filter below is deliberately not an authorization
-/// check: the route's requireScope(canReadStudent(...)) already decided
-/// this principal may read this student's records at all. This is a
-/// visibility filter on top of that — a caller whose access to this
-/// specific student is RESTRICTED (PARENT or STUDENT-self; see
-/// resolveStudentAccessLevel) simply doesn't have a non-finalized result in
-/// their visible set, which reads as the same 404 as asking before compute
-/// ever ran. FULL access (ADMIN, or a TEACHER assigned to this student's
-/// class) sees every status.
-export async function getResultForStudentTerm(
-  studentId: string,
-  termId: string,
-  programme: Programme,
-  principal: Principal,
-) {
+/// The result row, if this principal may see it: the finalized-only and
+/// fee-withholding rules getResultForStudentTerm's own comment describes,
+/// and nothing more — for reads (like the class teacher's signature) that
+/// need the same gate but none of the card's other data.
+async function visibleResult(studentId: string, termId: string, programme: Programme, principal: Principal) {
   const result = await prisma.result.findUnique({
     where: { studentId_termId_programme: { studentId, termId, programme } },
   });
@@ -307,6 +300,25 @@ export async function getResultForStudentTerm(
       throwWithheld(withholding);
     }
   }
+  return result;
+}
+
+/// The finalized-only filter below is deliberately not an authorization
+/// check: the route's requireScope(canReadStudent(...)) already decided
+/// this principal may read this student's records at all. This is a
+/// visibility filter on top of that — a caller whose access to this
+/// specific student is RESTRICTED (PARENT or STUDENT-self; see
+/// resolveStudentAccessLevel) simply doesn't have a non-finalized result in
+/// their visible set, which reads as the same 404 as asking before compute
+/// ever ran. FULL access (ADMIN, or a TEACHER assigned to this student's
+/// class) sees every status.
+export async function getResultForStudentTerm(
+  studentId: string,
+  termId: string,
+  programme: Programme,
+  principal: Principal,
+) {
+  const result = await visibleResult(studentId, termId, programme, principal);
 
   const ratings = await prisma.rating.findMany({
     where: { studentId, termId, programme },
@@ -314,7 +326,31 @@ export async function getResultForStudentTerm(
     orderBy: [{ trait: { category: "asc" } }, { trait: { order: "asc" } }],
   });
 
-  return { ...result, ratings };
+  // The card's programme is its class's: a Madrasa group's card bills
+  // Madrasa fees, a regular class's cards the regular ones.
+  const enrollment = await prisma.enrollment.findUniqueOrThrow({
+    where: { id: result.enrollmentId },
+    select: { classId: true, academicSessionId: true, class: { select: { programme: true } } },
+  });
+  // The subjects this card covers in the student's class: the Early Years
+  // sheet prints a checklist section per subject, graded or not, and a
+  // parent can't read the class's subject list any other way.
+  const assignments = await prisma.classSubjectAssignment.findMany({
+    where: {
+      classId: enrollment.classId,
+      academicSessionId: enrollment.academicSessionId,
+      ...(enrollment.class.programme === "MADRASSAH"
+        ? {}
+        : { subject: { type: result.programme === "MADRASSAH" ? "MADRASSAH" : "ACADEMIC" } }),
+    },
+    select: { subject: { select: { name: true } } },
+  });
+  return {
+    ...(await withAttendanceOne(result)),
+    nextTermFeesKobo: await nextTermFeesKobo(studentId, termId, enrollment.class.programme),
+    subjectNames: [...new Set(assignments.map((a) => a.subject.name))].sort((a, b) => a.localeCompare(b)),
+    ratings,
+  };
 }
 
 /// Same finalized-only visibility rule as getResultForStudentTerm above,
@@ -384,7 +420,7 @@ async function listResultsForStudentAtLevel(
       },
     },
     orderBy: [{ term: { academicSession: { startDate: "desc" } } }, { term: { order: "desc" } }],
-  });
+  }).then(withAttendance);
 
   // Batched, not per-row: one query for every term in this list rather than
   // N. A withheld term is represented as a reduced marker object (status:
@@ -465,11 +501,63 @@ export async function listResultsForClass(classId: string, termId: string, progr
   if (!klass) {
     throw AppError.notFound("Class not found");
   }
-  return prisma.result.findMany({
-    where: { termId, enrollment: { classId }, programme: programme ?? klass.programme },
-    include: { student: true },
-    orderBy: [{ position: "asc" }],
+  return withAttendance(
+    await prisma.result.findMany({
+      where: { termId, enrollment: { classId }, programme: programme ?? klass.programme },
+      include: { student: true },
+      orderBy: [{ position: "asc" }],
+    }),
+  );
+}
+
+/// Per-subject class statistics for a term: the highest, average and lowest
+/// SubjectResult.totalScore across the class, one row per subject (ordered by
+/// subject name). Backs a report card's "Class Highest / Class Average /
+/// Class Lowest" columns. `programme` selects the card — a regular class's
+/// Western card reports its ACADEMIC subjects, a Madrasa group's (or a
+/// regular class's) Islamiyyah card its MADRASSAH subjects — defaulting to
+/// the class's own programme. Only the term's own session's assignments
+/// count — a Class row is reused every year, with fresh assignments each
+/// session. Figures are over SUBMITTED SubjectResults only, the same rule as
+/// the per-student classHighest/Average/Lowest (scores.service.ts
+/// getScoresForStudent), so the two never disagree; a subject with none
+/// gets nulls and count 0.
+export async function classSubjectStats(classId: string, termId: string, programme?: Programme) {
+  const klass = await prisma.class.findUnique({ where: { id: classId }, select: { programme: true } });
+  if (!klass) {
+    throw AppError.notFound("Class not found");
+  }
+  const term = await prisma.term.findUnique({ where: { id: termId }, select: { academicSessionId: true } });
+  if (!term) {
+    throw AppError.notFound("Term not found");
+  }
+  const subjectType = (programme ?? klass.programme) === "MADRASSAH" ? "MADRASSAH" : "ACADEMIC";
+  const assignments = await prisma.classSubjectAssignment.findMany({
+    where: { classId, academicSessionId: term.academicSessionId, subject: { type: subjectType } },
+    select: { id: true, subject: { select: { id: true, name: true } } },
+    orderBy: { subject: { name: "asc" } },
   });
+
+  return Promise.all(
+    assignments.map(async (a) => {
+      const agg = await prisma.subjectResult.aggregate({
+        where: { classSubjectAssignmentId: a.id, termId, status: "SUBMITTED" },
+        _max: { totalScore: true },
+        _min: { totalScore: true },
+        _avg: { totalScore: true },
+        _count: { _all: true },
+      });
+      return {
+        subjectId: a.subject.id,
+        subjectName: a.subject.name,
+        classSubjectAssignmentId: a.id,
+        count: agg._count._all,
+        highest: agg._max.totalScore?.toNumber() ?? null,
+        lowest: agg._min.totalScore?.toNumber() ?? null,
+        average: agg._avg.totalScore === null ? null : Number(agg._avg.totalScore.toFixed(2)),
+      };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -513,6 +601,85 @@ async function computeAttendanceSnapshot(
   const daysSchoolOpened = records.length;
   const daysPresent = records.filter((r) => r.status === "PRESENT" || r.status === "LATE").length;
   return { daysPresent, daysSchoolOpened };
+}
+
+/// The report card's attendance block: days school opened, days present,
+/// days absent and attendance %. Absent and % are always derived from the
+/// other two, never stored, so they can't drift from them.
+export type AttendanceSummary = {
+  daysPresent: number | null;
+  daysSchoolOpened: number | null;
+  daysAbsent: number | null;
+  attendancePercentage: number | null;
+};
+
+type AttendanceSource = {
+  studentId: string;
+  termId: string;
+  enrollmentId: string;
+  status: ResultStatus;
+  daysPresent: number | null;
+  daysSchoolOpened: number | null;
+};
+
+function summarizeAttendance(daysPresent: number | null, daysSchoolOpened: number | null): AttendanceSummary {
+  if (daysPresent === null || daysSchoolOpened === null) {
+    return { daysPresent, daysSchoolOpened, daysAbsent: null, attendancePercentage: null };
+  }
+  return {
+    daysPresent,
+    daysSchoolOpened,
+    daysAbsent: daysSchoolOpened - daysPresent,
+    // One decimal place; null rather than 0% (or NaN) before any day is closed.
+    attendancePercentage: daysSchoolOpened > 0 ? Math.round((daysPresent / daysSchoolOpened) * 1000) / 10 : null,
+  };
+}
+
+/// Adds the attendance block to results on their way out. A FINALIZED
+/// result keeps its finalize-time snapshot untouched; any other status gets
+/// the live count so far (same rule as computeAttendanceSnapshot — it's what
+/// would be snapshotted if it were finalized now), so a draft report card
+/// shows attendance too. Batched: two queries for the whole list, not N.
+export async function withAttendance<T extends AttendanceSource>(results: T[]): Promise<(T & AttendanceSummary)[]> {
+  const live = results.filter((r) => r.status !== "FINALIZED");
+  const liveCounts = new Map<string, { daysPresent: number; daysSchoolOpened: number }>();
+  if (live.length > 0) {
+    const enrollments = await prisma.enrollment.findMany({
+      where: { id: { in: [...new Set(live.map((r) => r.enrollmentId))] } },
+      select: { id: true, class: { select: { programme: true } } },
+    });
+    const programmeByEnrollment = new Map(enrollments.map((e) => [e.id, e.class.programme]));
+    const records = await prisma.attendanceRecord.findMany({
+      where: {
+        studentId: { in: [...new Set(live.map((r) => r.studentId))] },
+        attendanceSession: { termId: { in: [...new Set(live.map((r) => r.termId))] }, status: "CLOSED" },
+      },
+      select: { studentId: true, status: true, attendanceSession: { select: { termId: true, class: { select: { programme: true } } } } },
+    });
+    for (const record of records) {
+      const key = `${record.studentId}:${record.attendanceSession.termId}:${record.attendanceSession.class.programme}`;
+      const counts = liveCounts.get(key) ?? { daysPresent: 0, daysSchoolOpened: 0 };
+      counts.daysSchoolOpened += 1;
+      if (record.status === "PRESENT" || record.status === "LATE") {
+        counts.daysPresent += 1;
+      }
+      liveCounts.set(key, counts);
+    }
+    return results.map((r) => {
+      if (r.status === "FINALIZED") {
+        return { ...r, ...summarizeAttendance(r.daysPresent, r.daysSchoolOpened) };
+      }
+      const key = `${r.studentId}:${r.termId}:${programmeByEnrollment.get(r.enrollmentId)}`;
+      const counts = liveCounts.get(key) ?? { daysPresent: 0, daysSchoolOpened: 0 };
+      return { ...r, ...summarizeAttendance(counts.daysPresent, counts.daysSchoolOpened) };
+    });
+  }
+  return results.map((r) => ({ ...r, ...summarizeAttendance(r.daysPresent, r.daysSchoolOpened) }));
+}
+
+export async function withAttendanceOne<T extends AttendanceSource>(result: T): Promise<T & AttendanceSummary> {
+  const [withSummary] = await withAttendance([result]);
+  return withSummary!;
 }
 
 /// "Every actively-enrolled student in this class+term already has a
@@ -1376,5 +1543,45 @@ export async function finalizeAllForTerm(input: FinalizeAllBody, principal: Prin
     skippedDraft,
     failed,
     classes: [...finalizedByClass].map(([classId, count]) => ({ classId, finalized: count })),
+  };
+}
+
+
+/// The class teacher's signature for a report card: whoever submitted it
+/// for review (the form teacher), with the date they did. Same visibility
+/// as the result itself — a parent sees it only once the card is published
+/// and not withheld — through visibleResult, the same gate the card uses.
+export async function getClassTeacherSignature(
+  studentId: string,
+  termId: string,
+  programme: Programme,
+  principal: Principal,
+) {
+  const result = await visibleResult(studentId, termId, programme, principal);
+  const select = { firstName: true, lastName: true, signature: { select: { dataUrl: true } } } as const;
+  // The teacher who submitted the result signs it. A result an admin
+  // published without a submit falls back to the class's form teacher.
+  let staff = result.submittedByUserId
+    ? await prisma.staff.findUnique({ where: { userId: result.submittedByUserId }, select })
+    : null;
+  if (!staff) {
+    const enrollment = await prisma.enrollment.findUnique({
+      where: { id: result.enrollmentId },
+      select: { classId: true, academicSessionId: true },
+    });
+    const formTeacher = enrollment
+      ? await prisma.classFormTeacher.findUnique({
+          where: {
+            classId_academicSessionId: { classId: enrollment.classId, academicSessionId: enrollment.academicSessionId },
+          },
+          select: { teacher: { select } },
+        })
+      : null;
+    staff = formTeacher?.teacher ?? null;
+  }
+  return {
+    name: staff ? `${staff.firstName} ${staff.lastName}` : null,
+    signature: staff?.signature?.dataUrl ?? null,
+    signedAt: result.submittedAt,
   };
 }

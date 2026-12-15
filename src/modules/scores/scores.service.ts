@@ -315,6 +315,7 @@ export async function submitScores(assignmentId: string, actorUserId: string, te
       maxScore,
       grade: band?.grade ?? null,
       gradePoint: band?.gradePoint ? band.gradePoint.toNumber() : null,
+      remark: band?.remark ?? null,
     };
   });
 
@@ -344,6 +345,7 @@ export async function submitScores(assignmentId: string, actorUserId: string, te
           maxScore: r.maxScore,
           grade: r.grade,
           gradePoint: r.gradePoint,
+          remark: r.remark,
           status: "SUBMITTED",
           submittedByUserId: actorUserId,
           submittedAt: new Date(),
@@ -353,6 +355,7 @@ export async function submitScores(assignmentId: string, actorUserId: string, te
           maxScore: r.maxScore,
           grade: r.grade,
           gradePoint: r.gradePoint,
+          remark: r.remark,
           status: "SUBMITTED",
           submittedByUserId: actorUserId,
           submittedAt: new Date(),
@@ -585,21 +588,31 @@ export async function getScoresForStudent(studentId: string, principal: Principa
   }
 
   const sessionIds = [...new Set(subjectResults.map((sr) => sr.classSubjectAssignment.academicSessionId))];
-  const [components, scores] = await Promise.all([
+  const sheets = subjectResults.map((sr) => ({
+    classSubjectAssignmentId: sr.classSubjectAssignmentId,
+    termId: sr.termId,
+  }));
+  const [components, scores, classStats] = await Promise.all([
     prisma.assessmentComponent.findMany({
       where: { academicSessionId: { in: sessionIds } },
       orderBy: { order: "asc" },
     }),
     prisma.score.findMany({
-      where: {
-        studentId,
-        OR: subjectResults.map((sr) => ({
-          classSubjectAssignmentId: sr.classSubjectAssignmentId,
-          termId: sr.termId,
-        })),
-      },
+      where: { studentId, OR: sheets },
+    }),
+    // The report card's Class Highest / Average / Lowest columns: across
+    // every student's SUBMITTED total on the same subject sheet (assignment
+    // + term). Aggregates only — no other student's own mark leaves here.
+    prisma.subjectResult.groupBy({
+      by: ["classSubjectAssignmentId", "termId"],
+      where: { status: "SUBMITTED", OR: sheets },
+      _max: { totalScore: true },
+      _min: { totalScore: true },
+      _avg: { totalScore: true },
     }),
   ]);
+  const statsKey = (assignmentId: string, termId: string) => `${assignmentId}:${termId}`;
+  const statsMap = new Map(classStats.map((g) => [statsKey(g.classSubjectAssignmentId, g.termId), g]));
 
   const scoreKey = (assignmentId: string, termId: string, componentId: string) =>
     `${assignmentId}:${termId}:${componentId}`;
@@ -607,18 +620,24 @@ export async function getScoresForStudent(studentId: string, principal: Principa
     scores.map((s) => [scoreKey(s.classSubjectAssignmentId, s.termId, s.assessmentComponentId), s]),
   );
 
-  return subjectResults.map((sr) => ({
-    ...sr,
-    components: components
-      .filter((c) => c.academicSessionId === sr.classSubjectAssignment.academicSessionId)
-      .map((c) => ({
-        assessmentComponentId: c.id,
-        code: c.code,
-        name: c.name,
-        type: c.type,
-        maxScore: c.maxScore.toString(),
-        rawScore: scoreMap.get(scoreKey(sr.classSubjectAssignmentId, sr.termId, c.id))?.rawScore.toString() ?? null,
-        order: c.order,
-      })),
-  }));
+  return subjectResults.map((sr) => {
+    const stats = statsMap.get(statsKey(sr.classSubjectAssignmentId, sr.termId));
+    return {
+      ...sr,
+      classHighest: stats?._max.totalScore?.toNumber() ?? null,
+      classAverage: stats?._avg.totalScore == null ? null : Number(stats._avg.totalScore.toFixed(2)),
+      classLowest: stats?._min.totalScore?.toNumber() ?? null,
+      components: components
+        .filter((c) => c.academicSessionId === sr.classSubjectAssignment.academicSessionId)
+        .map((c) => ({
+          assessmentComponentId: c.id,
+          code: c.code,
+          name: c.name,
+          type: c.type,
+          maxScore: c.maxScore.toString(),
+          rawScore: scoreMap.get(scoreKey(sr.classSubjectAssignmentId, sr.termId, c.id))?.rawScore.toString() ?? null,
+          order: c.order,
+        })),
+    };
+  });
 }

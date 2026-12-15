@@ -1,7 +1,6 @@
 import type { ClassCategory, Prisma, Programme } from "../../../generated/prisma/index.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
-import { EARLY_YEARS_MAX_RATING } from "../ratings/ratings.schemas.js";
 import { isEarlyYearsClass } from "../ratings/earlyYearsSections.js";
 import type {
   CreatePrincipalCommentTemplateBody,
@@ -82,7 +81,10 @@ export async function commentBankAverage(
     },
     _avg: { value: true },
   });
-  return _avg.value === null ? null : Math.round((_avg.value / EARLY_YEARS_MAX_RATING) * 10000) / 100;
+  if (_avg.value === null) return null;
+  // As a % of the top Early Years grade (all A = 100%).
+  const { _max } = await db.earlyYearsGrade.aggregate({ _max: { value: true } });
+  return _max.value ? Math.round((_avg.value / _max.value) * 10000) / 100 : null;
 }
 
 /// The comment a card with this average gets when it's published without

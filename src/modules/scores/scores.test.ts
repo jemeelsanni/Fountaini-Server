@@ -286,7 +286,7 @@ describe("POST .../scores/submit", () => {
       .then((scale) =>
         prisma.gradeBand.createMany({
           data: [
-            { gradingScaleId: scale.id, grade: "A", minScore: 70, maxScore: 100 },
+            { gradingScaleId: scale.id, grade: "A", minScore: 70, maxScore: 100, remark: "Excellent" },
             { gradingScaleId: scale.id, grade: "B", minScore: 50, maxScore: 69.99 },
             { gradingScaleId: scale.id, grade: "F", minScore: 0, maxScore: 49.99 },
           ],
@@ -318,6 +318,7 @@ describe("POST .../scores/submit", () => {
     // Decimal fields serialize as strings over JSON (precision safety), not numbers.
     expect(Number(submitRes.body[0].totalScore)).toBe(78);
     expect(submitRes.body[0].grade).toBe("A");
+    expect(submitRes.body[0].remark).toBe("Excellent"); // the band's remark, snapshotted with its grade
     expect(submitRes.body[0].status).toBe("SUBMITTED");
 
     // Scores are now locked — editing through the bulk-upsert endpoint is rejected.
@@ -474,5 +475,34 @@ describe("GET /api/students/:id/scores — per-component marks", () => {
         order: 2,
       },
     ]);
+  });
+
+  it("carries the class highest, average and lowest for each subject sheet, from SUBMITTED totals only", async () => {
+    const { session, term, klass, subject } = await setupClassroom();
+    const { token } = await createAdmin("admin@test.local");
+    const { staff } = await createTeacher("teacher@test.local");
+    const assignment = await createAssignment(klass.id, subject.id, staff.id, session.id);
+    const students = await Promise.all(["ADM-001", "ADM-002", "ADM-003", "ADM-004"].map((n) => createBareStudent(n)));
+    const totals = [80, 65, 41, 99];
+    for (const [i, student] of students.entries()) {
+      await enrollStudent(student.id, klass.id, session.id);
+      await prisma.subjectResult.create({
+        data: {
+          studentId: student.id,
+          classSubjectAssignmentId: assignment.id,
+          termId: term.id,
+          totalScore: totals[i]!,
+          // The 99 is a sheet returned to its teacher: not part of the class figures.
+          status: i === 3 ? "DRAFT" : "SUBMITTED",
+        },
+      });
+    }
+
+    const res = await request(server)
+      .get(`/api/students/${students[0]!.id}/scores`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body[0]).toMatchObject({ classHighest: 80, classAverage: 62, classLowest: 41 });
   });
 });
