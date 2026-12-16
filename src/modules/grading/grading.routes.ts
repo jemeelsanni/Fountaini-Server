@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { prisma } from "../../db/client.js";
 import { requireAuth, requireRole } from "../../authorization/middleware.js";
 import { ALL_ROLES } from "../../authorization/types.js";
 import { auditMutation } from "../../http/middleware/auditMutation.js";
@@ -9,6 +10,7 @@ import {
   createGradeBandSchema,
   createGradingScaleSchema,
   idParamsSchema,
+  replaceGradeBandsSchema,
   updateAssessmentComponentSchema,
   updateGradeBandSchema,
 } from "./grading.schemas.js";
@@ -75,6 +77,17 @@ gradingRouter.post(
   validate({ params: idParamsSchema, body: createGradeBandSchema }),
   auditMutation("GradeBand", "GRADE_BAND_CREATED"),
   controller.createGradeBand,
+);
+gradingRouter.put(
+  "/grading-scales/:id/bands",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema, body: replaceGradeBandsSchema }),
+  auditMutation("GradingScale", "GRADE_BANDS_REPLACED", {
+    fetchBefore: async (id) => ({
+      bands: await prisma.gradeBand.findMany({ where: { gradingScaleId: id }, orderBy: { minScore: "desc" } }),
+    }),
+  }),
+  controller.replaceGradeBands,
 );
 gradingRouter.patch(
   "/grade-bands/:id",

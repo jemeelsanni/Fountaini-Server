@@ -3,6 +3,7 @@ import * as service from "./grading.service.js";
 import type {
   CreateAssessmentComponentBody,
   CreateGradeBandBody,
+  ReplaceGradeBandsBody,
   CreateGradingScaleBody,
   IdParams,
   UpdateAssessmentComponentBody,
@@ -46,6 +47,11 @@ export async function createGradeBand(req: Request, res: Response): Promise<void
   const { id } = req.params as unknown as IdParams;
   const band = await service.createGradeBand(id, req.body as CreateGradeBandBody);
   res.status(201).json(band);
+}
+
+export async function replaceGradeBands(req: Request, res: Response): Promise<void> {
+  const { id } = req.params as unknown as IdParams;
+  res.status(200).json(await service.replaceGradeBands(id, req.body as ReplaceGradeBandsBody));
 }
 
 export async function updateGradeBand(req: Request, res: Response): Promise<void> {

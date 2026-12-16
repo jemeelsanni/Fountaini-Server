@@ -696,6 +696,7 @@ async function seedScoresAttendanceAndResults(
   let overriddenResultId: string | null = null;
   for (const plan of students.jss1aPlans) {
     const result = resultByStudentId.get(students.jss1a[plan.key]!.id)!;
+    await resultsService.submitResultForReview(result.id, staff.formTeacherJss1a.userId);
     const finalized = await resultsService.finalizeResult(result.id, actorUserId);
     if (plan.key === "aisha") {
       overriddenResultId = finalized.id;
@@ -872,6 +873,7 @@ async function seedIslamiyyah(
   }
   // The class-wide ranking fires automatically once the last one finalizes.
   for (const result of madrasaResults) {
+    await resultsService.submitResultForReview(result.id, staff.madrassahTeacher.userId);
     await resultsService.finalizeResult(result.id, actorUserId);
   }
 
@@ -972,6 +974,7 @@ async function seedPastSession(
     {
       klass: basic6,
       formTeacherId: staff.formTeacherJss1a.id,
+      formTeacherUserId: staff.formTeacherJss1a.userId,
       subjects: [structure.mathematics, structure.english, structure.basicScience, structure.islamicStudies],
       // Base percentage per student; each term and subject nudges it a little.
       base: { zainabL: 64, aisha: 82, musa: 58 },
@@ -980,6 +983,7 @@ async function seedPastSession(
     {
       klass: islamiyyah.madrasa,
       formTeacherId: staff.madrassahTeacher.id,
+      formTeacherUserId: staff.madrassahTeacher.userId,
       subjects: islamiyyah.subjects,
       base: { zainabL: 84, aisha: 70, musa: 55 },
       comment: "good progress in Hifz and Islamic studies this term",
@@ -1068,6 +1072,7 @@ async function seedPastSession(
         await resultsService.writePrincipalComment(result.id, `${term.name} result noted. Keep it up, ${result.student.firstName}.`);
       }
       for (const result of termResults) {
+        await resultsService.submitResultForReview(result.id, card.formTeacherUserId);
         await resultsService.finalizeResult(result.id, actorUserId);
       }
     }

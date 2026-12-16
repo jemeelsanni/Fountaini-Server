@@ -15,7 +15,7 @@ import { classAttendanceQuerySchema, correctAttendanceSchema, idParamsSchema as 
 import { listAuditLogQuerySchema } from "../modules/audit/audit.schemas.js";
 import { createFeeStructureSchema, feesSummaryQuerySchema, idParamsSchema as feesIdParamsSchema, listPaymentsQuerySchema, recordPaymentSchema, studentStatementQuerySchema, updateFeeObligationSchema, updateFeeStructureSchema } from "../modules/fees/fees.schemas.js";
 import { paymentHistoryQuerySchema, scopedReportQuerySchema } from "../modules/reports/reports.schemas.js";
-import { createAssessmentComponentSchema, createGradeBandSchema, createGradingScaleSchema, idParamsSchema as gradingIdParamsSchema, updateAssessmentComponentSchema, updateGradeBandSchema } from "../modules/grading/grading.schemas.js";
+import { createAssessmentComponentSchema, createGradeBandSchema, createGradingScaleSchema, idParamsSchema as gradingIdParamsSchema, replaceGradeBandsSchema, updateAssessmentComponentSchema, updateGradeBandSchema } from "../modules/grading/grading.schemas.js";
 import { idParamsSchema as idCardsIdParamsSchema, listStudentIdCardsQuerySchema } from "../modules/id-cards/id-cards.schemas.js";
 import { createProgressSchema, idParamsSchema as madrassahIdParamsSchema } from "../modules/madrassah/madrassah.schemas.js";
 import {
@@ -88,6 +88,7 @@ import {
   GradeBandSchema,
   GradingScaleSchema,
   GradingScaleWithBandsSchema,
+  GradingScaleWithBandsAndWarningSchema,
   HeadSignatureSchema,
   StaffSignatureSchema,
   StaffSignatureStatusSchema,
@@ -822,6 +823,18 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     requestParams: gradingIdParamsSchema,
     requestBody: createGradeBandSchema,
     responses: { 201: { description: "Created", schema: GradeBandSchema } },
+  },
+  "PUT /api/grading-scales/:id/bands": {
+    summary:
+      "Replace all of a grading scale's bands in one save: a band with an id is updated, one without " +
+      "is created, and an existing band left out is deleted. Only the final set is checked, so a " +
+      "boundary can move between neighbouring bands without an intermediate overlap. 400 if a listed " +
+      "id isn't on this scale, an id or grade label repeats, a range is invalid, or two ranges " +
+      "overlap; nothing is written then. remark/gradePoint left out are cleared. Gaps in 0-100 are " +
+      "allowed, with the same `warning` string as POST .../bands. Returns the scale with its bands.",
+    requestParams: gradingIdParamsSchema,
+    requestBody: replaceGradeBandsSchema,
+    responses: { 200: { description: "OK", schema: GradingScaleWithBandsAndWarningSchema } },
   },
   "PATCH /api/grade-bands/:id": {
     summary:

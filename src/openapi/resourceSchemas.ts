@@ -699,6 +699,12 @@ export const GradingScaleWithBandsSchema = GradingScaleSchema.extend({
   bands: z.array(GradeBandSchema),
 }).openapi("GradingScaleWithBands");
 
+export const GradingScaleWithBandsAndWarningSchema = GradingScaleWithBandsSchema.extend({
+  // Present only when the saved bands leave part of 0-100 uncovered — see
+  // PUT /api/grading-scales/:id/bands.
+  warning: z.string().optional(),
+}).openapi("GradingScaleWithBandsAndWarning");
+
 export const SubjectResultSchema = z
   .object({
     id: id(),

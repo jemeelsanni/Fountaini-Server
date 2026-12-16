@@ -458,3 +458,148 @@ describe("PATCH/DELETE /api/grade-bands/:id", () => {
     expect(deleteRes.status).toBe(403);
   });
 });
+
+describe("PUT /api/grading-scales/:id/bands", () => {
+  async function buildScale(token: string, bands: Array<Record<string, unknown>>) {
+    const session = await createCurrentAcademicSession("2026/2027");
+    const scaleRes = await request(server)
+      .post(`/api/academic-sessions/${session.id}/grading-scale`)
+      .set("Authorization", `Bearer ${token}`);
+    const created: Array<{ id: string; grade: string }> = [];
+    for (const band of bands) {
+      const res = await request(server)
+        .post(`/api/grading-scales/${scaleRes.body.id}/bands`)
+        .set("Authorization", `Bearer ${token}`)
+        .send(band);
+      created.push(res.body);
+    }
+    const byGrade = Object.fromEntries(created.map((b) => [b.grade, b.id]));
+    return { scaleId: scaleRes.body.id as string, byGrade };
+  }
+
+  const put = (token: string, scaleId: string, bands: unknown[]) =>
+    request(server).put(`/api/grading-scales/${scaleId}/bands`).set("Authorization", `Bearer ${token}`).send({ bands });
+
+  it("moves a boundary between neighbouring bands in one save — the move a single PATCH rejects as an overlap", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const { scaleId, byGrade } = await buildScale(token, [
+      { grade: "B", minScore: 0, maxScore: 69.99, remark: "Good" },
+      { grade: "A", minScore: 70, maxScore: 100, remark: "Excellent" },
+    ]);
+
+    // A down to 65 overlaps B as it stands, so a lone PATCH on A fails...
+    const patch = await request(server)
+      .patch(`/api/grade-bands/${byGrade.A}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ minScore: 65 });
+    expect(patch.status).toBe(400);
+
+    // ...but both sides of the move together are a valid final state.
+    const res = await put(token, scaleId, [
+      { id: byGrade.A, grade: "A", minScore: 65, maxScore: 100, remark: "Excellent" },
+      { id: byGrade.B, grade: "B", minScore: 0, maxScore: 64.99, remark: "Good" },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toBeUndefined();
+    expect(res.body.bands.map((b: { id: string; grade: string; minScore: string; maxScore: string }) => [b.id, b.grade, Number(b.minScore), Number(b.maxScore)])).toEqual([
+      [byGrade.A, "A", 65, 100],
+      [byGrade.B, "B", 0, 64.99],
+    ]);
+  });
+
+  it("updates, creates and deletes in one save, lets labels move between rows, and clears an omitted remark", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const { scaleId, byGrade } = await buildScale(token, [
+      { grade: "F", minScore: 0, maxScore: 39.99, remark: "Fail" },
+      { grade: "B", minScore: 40, maxScore: 69.99, remark: "Good" },
+      { grade: "A", minScore: 70, maxScore: 100, remark: "Excellent" },
+    ]);
+
+    // The old A row becomes "A1", the old B row takes "A" (a label another
+    // row holds until this same save), F is dropped, and a new "C" appears.
+    const res = await put(token, scaleId, [
+      { id: byGrade.A, grade: "A1", minScore: 80, maxScore: 100, remark: "Distinction" },
+      { id: byGrade.B, grade: "A", minScore: 50, maxScore: 79.99 },
+      { grade: "C", minScore: 0, maxScore: 49.99, remark: "Credit" },
+    ]);
+
+    expect(res.status).toBe(200);
+    const rows = await prisma.gradeBand.findMany({ where: { gradingScaleId: scaleId }, orderBy: { minScore: "desc" } });
+    expect(rows.map((b) => [b.grade, b.minScore.toNumber(), b.maxScore.toNumber(), b.remark])).toEqual([
+      ["A1", 80, 100, "Distinction"],
+      ["A", 50, 79.99, null],
+      ["C", 0, 49.99, "Credit"],
+    ]);
+    expect(rows[0]!.id).toBe(byGrade.A);
+    expect(rows[1]!.id).toBe(byGrade.B);
+    expect(await prisma.gradeBand.findUnique({ where: { id: byGrade.F! } })).toBeNull();
+  });
+
+  it("rejects a final set with overlapping ranges, writing nothing", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const { scaleId, byGrade } = await buildScale(token, [
+      { grade: "B", minScore: 0, maxScore: 69.99 },
+      { grade: "A", minScore: 70, maxScore: 100 },
+    ]);
+
+    const res = await put(token, scaleId, [
+      { id: byGrade.A, grade: "A", minScore: 60, maxScore: 100 },
+      { id: byGrade.B, grade: "B", minScore: 0, maxScore: 69.99 },
+    ]);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain("overlaps");
+    const a = await prisma.gradeBand.findUniqueOrThrow({ where: { id: byGrade.A! } });
+    expect(a.minScore.toNumber()).toBe(70);
+  });
+
+  it("rejects a repeated grade label and a band from another scale, writing nothing", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const { scaleId, byGrade } = await buildScale(token, [{ grade: "A", minScore: 0, maxScore: 100 }]);
+    const otherSession = await prisma.academicSession.create({
+      data: { name: "2025/2026", startDate: new Date("2025-09-01"), endDate: new Date("2026-07-31") },
+    });
+    const otherScale = await prisma.gradingScale.create({ data: { academicSessionId: otherSession.id } });
+    const foreign = await prisma.gradeBand.create({
+      data: { gradingScaleId: otherScale.id, grade: "Z", minScore: 0, maxScore: 100 },
+    });
+
+    const dup = await put(token, scaleId, [
+      { grade: "A", minScore: 50, maxScore: 100 },
+      { grade: "A", minScore: 0, maxScore: 49.99 },
+    ]);
+    expect(dup.status).toBe(400);
+
+    const stolen = await put(token, scaleId, [{ id: foreign.id, grade: "Z", minScore: 0, maxScore: 100 }]);
+    expect(stolen.status).toBe(400);
+
+    expect((await prisma.gradeBand.findUniqueOrThrow({ where: { id: foreign.id } })).gradingScaleId).toBe(otherScale.id);
+    expect(await prisma.gradeBand.findMany({ where: { gradingScaleId: scaleId } })).toEqual([
+      expect.objectContaining({ id: byGrade.A, grade: "A" }),
+    ]);
+  });
+
+  it("saves a set that leaves a gap, with the same warning as single-band writes", async () => {
+    const { token } = await createAdmin("admin@test.local");
+    const { scaleId } = await buildScale(token, []);
+
+    const res = await put(token, scaleId, [
+      { grade: "A", minScore: 70, maxScore: 100 },
+      { grade: "F", minScore: 0, maxScore: 49.99 },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toContain("50-69.99");
+  });
+
+  it("404s an unknown scale and 403s a non-admin", async () => {
+    const { token: adminToken } = await createAdmin("admin@test.local");
+    const { token: teacherToken } = await createTeacher("teacher@test.local");
+    const { scaleId } = await buildScale(adminToken, []);
+    const bands = [{ grade: "A", minScore: 0, maxScore: 100 }];
+
+    expect((await put(adminToken, "missing-scale", bands)).status).toBe(404);
+    expect((await put(teacherToken, scaleId, bands)).status).toBe(403);
+  });
+});

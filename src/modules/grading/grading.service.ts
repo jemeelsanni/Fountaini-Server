@@ -5,6 +5,7 @@ import type {
   CreateAssessmentComponentBody,
   CreateGradeBandBody,
   CreateGradingScaleBody,
+  ReplaceGradeBandsBody,
   UpdateAssessmentComponentBody,
   UpdateGradeBandBody,
 } from "./grading.schemas.js";
@@ -301,6 +302,100 @@ export async function updateGradeBand(id: string, input: UpdateGradeBandBody) {
 
   const warning = await buildGapWarning(band.gradingScaleId);
   return warning ? { ...updated, warning } : updated;
+}
+
+/// Replaces a scale's bands with exactly `input.bands`, in one transaction:
+/// listed bands with an id are updated, ones without are created, and any
+/// existing band not listed is deleted. Only the final set is validated
+/// (ids belong to this scale, no repeated id or grade label, no two ranges
+/// overlap), so a boundary can move between neighbours in a single save
+/// instead of an ordered sequence of PATCHes. Gaps get the same warning,
+/// not a rejection, as create/update (see buildGapWarning).
+///
+/// The scale row is locked FOR UPDATE so two concurrent replaces run one
+/// after the other rather than interleaving. Single-band create/update
+/// don't take that lock (see assertNoOverlappingBand's comment for why
+/// that race is accepted there).
+///
+/// Grade labels are unique per scale, so a straight update could collide
+/// mid-way when labels move between rows (A becomes B while B becomes C):
+/// kept rows first get a temporary label derived from their own id, then
+/// their real values.
+export async function replaceGradeBands(gradingScaleId: string, input: ReplaceGradeBandsBody) {
+  const bands = input.bands;
+
+  const seenIds = new Set<string>();
+  const seenGrades = new Set<string>();
+  for (const band of bands) {
+    if (band.id !== undefined) {
+      if (seenIds.has(band.id)) {
+        throw AppError.badRequest("The same grade band is listed more than once");
+      }
+      seenIds.add(band.id);
+    }
+    if (seenGrades.has(band.grade)) {
+      throw AppError.badRequest(`Grade "${band.grade}" is used by more than one band`);
+    }
+    seenGrades.add(band.grade);
+  }
+
+  for (let i = 0; i < bands.length; i++) {
+    for (let j = i + 1; j < bands.length; j++) {
+      const a = bands[i]!;
+      const b = bands[j]!;
+      if (bandsOverlap(a.minScore, a.maxScore, b.minScore, b.maxScore)) {
+        throw AppError.badRequest(
+          `"${a.grade}" (${a.minScore}-${a.maxScore}) overlaps "${b.grade}" (${b.minScore}-${b.maxScore})`,
+        );
+      }
+    }
+  }
+
+  const scale = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "GradingScale" WHERE "id" = ${gradingScaleId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw AppError.notFound("Grading scale not found");
+    }
+
+    const existing = await tx.gradeBand.findMany({ where: { gradingScaleId }, select: { id: true } });
+    const existingIds = new Set(existing.map((b) => b.id));
+    for (const id of seenIds) {
+      if (!existingIds.has(id)) {
+        throw AppError.badRequest("A listed grade band doesn't belong to this grading scale");
+      }
+    }
+
+    await tx.gradeBand.deleteMany({ where: { gradingScaleId, id: { notIn: [...seenIds] } } });
+
+    // A full replace: a band sent without remark/gradePoint ends up without one.
+    const values = (b: (typeof bands)[number]) => ({
+      grade: b.grade,
+      minScore: b.minScore,
+      maxScore: b.maxScore,
+      remark: b.remark ?? null,
+      gradePoint: b.gradePoint ?? null,
+    });
+    const kept = bands.flatMap((b) => (b.id === undefined ? [] : [{ ...b, id: b.id }]));
+    for (const band of kept) {
+      await tx.gradeBand.update({ where: { id: band.id }, data: { grade: `__moving__${band.id}` } });
+    }
+    for (const band of kept) {
+      await tx.gradeBand.update({ where: { id: band.id }, data: values(band) });
+    }
+    for (const band of bands.filter((b) => b.id === undefined)) {
+      await tx.gradeBand.create({ data: { ...values(band), gradingScaleId } });
+    }
+
+    return tx.gradingScale.findUniqueOrThrow({
+      where: { id: gradingScaleId },
+      include: { bands: { orderBy: { minScore: "desc" } } },
+    });
+  });
+
+  const warning = await buildGapWarning(gradingScaleId);
+  return warning ? { ...scale, warning } : scale;
 }
 
 export async function deleteGradeBand(id: string) {
