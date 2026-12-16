@@ -11,6 +11,7 @@ import {
   createClassFormTeacherSchema,
   createClassSchema,
   createClassSubjectAssignmentSchema,
+  setClassSubjectScholarsSchema,
   createSubjectSchema,
   createTermSchema,
   idParamsSchema,
@@ -149,6 +150,16 @@ academicStructureRouter.get(
   "/class-subject-assignments",
   requireRole("ADMIN", "TEACHER"),
   controller.listClassSubjectAssignments,
+);
+academicStructureRouter.put(
+  "/class-subject-assignments/:id/scholars",
+  requireRole("ADMIN"),
+  validate({ params: idParamsSchema, body: setClassSubjectScholarsSchema }),
+  auditMutation("ClassSubjectAssignment", "ASSIGNMENT_SCHOLARS_SET", {
+    fetchBefore: (id) =>
+      prisma.classSubjectAssignment.findUnique({ where: { id }, include: { takers: { select: { studentId: true } } } }),
+  }),
+  controller.setClassSubjectScholars,
 );
 academicStructureRouter.delete(
   "/class-subject-assignments/:id",

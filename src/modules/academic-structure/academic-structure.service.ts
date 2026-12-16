@@ -10,7 +10,9 @@ import type {
   UpdateClassBody,
   UpdateSubjectBody,
   CreateTermBody,
+  SetClassSubjectScholarsBody,
 } from "./academic-structure.schemas.js";
+import { takingSubject } from "./optionalSubjects.js";
 
 function isUniqueConstraintError(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
@@ -411,14 +413,104 @@ export async function createClassSubjectAssignment(input: CreateClassSubjectAssi
   }
 }
 
-export function listClassSubjectAssignments(filter: { teacherId?: string; classId?: string }) {
-  return prisma.classSubjectAssignment.findMany({
+export async function listClassSubjectAssignments(filter: { teacherId?: string; classId?: string }) {
+  const assignments = await prisma.classSubjectAssignment.findMany({
     where: {
       teacherId: filter.teacherId,
       classId: filter.classId,
     },
-    include: { class: true, subject: true, teacher: true, academicSession: true },
+    include: {
+      class: true,
+      subject: true,
+      teacher: true,
+      academicSession: true,
+      takers: { select: { studentId: true } },
+    },
   });
+  return assignments.map(({ takers, ...a }) => ({
+    ...a,
+    studentIds: a.optional ? takers.map((t) => t.studentId) : [],
+  }));
+}
+
+/// Makes a class subject optional (taken only by `studentIds`, each an
+/// active scholar of the class) or back to whole-class. A scholar who stops
+/// taking it loses their unsubmitted marks for it; submitted work from a
+/// term whose report cards are published is history and stays.
+///
+/// Refused while a sheet for this subject is submitted and its term's report
+/// cards aren't all published: adding a scholar would leave that submitted
+/// sheet without her marks, and dropping one would leave her submitted mark
+/// on a card she no longer takes the subject for. The form teacher returns
+/// the sheet to the subject teacher first.
+export async function setClassSubjectScholars(id: string, input: SetClassSubjectScholarsBody) {
+  const assignment = await prisma.classSubjectAssignment.findUnique({
+    where: { id },
+    include: { subject: true, class: true },
+  });
+  if (!assignment) {
+    throw AppError.notFound("Assignment not found");
+  }
+
+  const enrollments = await prisma.enrollment.findMany({
+    where: { classId: assignment.classId, academicSessionId: assignment.academicSessionId, status: "ACTIVE" },
+    select: { studentId: true },
+  });
+  const enrolled = new Set(enrollments.map((e) => e.studentId));
+  const wanted = new Set(input.optional ? input.studentIds : []);
+  const strangers = [...wanted].filter((studentId) => !enrolled.has(studentId));
+  if (strangers.length > 0) {
+    throw AppError.badRequest("Every scholar must be actively enrolled in this class", strangers);
+  }
+
+  const before = new Set((await takingSubject(prisma, assignment, enrollments)).map((e) => e.studentId));
+  const after = input.optional ? wanted : enrolled;
+  const dropped = [...before].filter((studentId) => !after.has(studentId));
+  const changed = dropped.length > 0 || [...after].some((studentId) => !before.has(studentId));
+
+  if (changed) {
+    const programme =
+      assignment.subject.type === "MADRASSAH" || assignment.class.programme === "MADRASSAH" ? "MADRASSAH" : "ACADEMIC";
+    const submittedTerms = await prisma.subjectResult.findMany({
+      where: { classSubjectAssignmentId: id, status: "SUBMITTED" },
+      select: { termId: true, term: { select: { name: true } } },
+      distinct: ["termId"],
+    });
+    for (const { termId, term } of submittedTerms) {
+      const [published, unpublished] = await Promise.all([
+        prisma.result.count({ where: { termId, programme, studentId: { in: [...enrolled] }, status: "FINALIZED" } }),
+        prisma.result.count({
+          where: { termId, programme, studentId: { in: [...enrolled] }, status: { not: "FINALIZED" } },
+        }),
+      ]);
+      if (published === 0 || unpublished > 0) {
+        throw AppError.conflict(
+          `The ${term.name} ${assignment.subject.name} sheet has been submitted — ask the form teacher to return ` +
+            "it to the subject teacher before changing who takes this subject.",
+        );
+      }
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.classSubjectAssignment.update({ where: { id }, data: { optional: input.optional } });
+    await tx.classSubjectStudent.deleteMany({ where: { classSubjectAssignmentId: id } });
+    if (input.optional && wanted.size > 0) {
+      await tx.classSubjectStudent.createMany({
+        data: [...wanted].map((studentId) => ({ classSubjectAssignmentId: id, studentId })),
+      });
+    }
+    if (dropped.length > 0) {
+      await tx.score.deleteMany({
+        where: { classSubjectAssignmentId: id, studentId: { in: dropped }, status: { not: "SUBMITTED" } },
+      });
+      await tx.subjectResult.deleteMany({
+        where: { classSubjectAssignmentId: id, studentId: { in: dropped }, status: { not: "SUBMITTED" } },
+      });
+    }
+  });
+
+  return { optional: input.optional, studentIds: [...wanted] };
 }
 
 /// Score, SubjectResult and TimetableEntry all reference a

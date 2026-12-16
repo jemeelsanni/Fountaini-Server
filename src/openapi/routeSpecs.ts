@@ -2,7 +2,7 @@ import type { RouteParameter } from "@asteasolutions/zod-to-openapi/dist/openapi
 import type { ZodTypeAny } from "zod";
 import { z } from "zod";
 import "./zodSetup.js";
-import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema, updateClassSchema, updateSubjectSchema } from "../modules/academic-structure/academic-structure.schemas.js";
+import { createAcademicSessionSchema, createClassFormTeacherSchema, createClassSchema, createClassSubjectAssignmentSchema, createSubjectSchema, setClassSubjectScholarsSchema, createTermSchema, idParamsSchema as academicStructureIdParamsSchema, listClassStudentsQuerySchema, updateClassSchema, updateSubjectSchema } from "../modules/academic-structure/academic-structure.schemas.js";
 import { convertEnquirySchema, createEnquirySchema, idParamsSchema as admissionsIdParamsSchema, listEnquiriesQuerySchema, updateEnquirySchema } from "../modules/admissions/admissions.schemas.js";
 import {
   changePasswordSchema,
@@ -74,6 +74,7 @@ import {
   ClassSchema,
   ClassSubjectAssignmentSchema,
   ClassSubjectAssignmentWithRelationsSchema,
+  ClassSubjectScholarsSchema,
   CollectionsRowSchema,
   ConvertEnquiryResultSchema,
   DefaulterRowSchema,
@@ -405,6 +406,17 @@ export const ROUTE_SPECS: Record<string, RouteSpec> = {
     summary: "List class-subject-teacher assignments (a TEACHER caller is always scoped to their own, regardless of the query params)",
     requestQuery: classSubjectAssignmentsQuerySchema,
     responses: { 200: { description: "OK", schema: z.array(ClassSubjectAssignmentWithRelationsSchema) } },
+  },
+  "PUT /api/class-subject-assignments/:id/scholars": {
+    summary:
+      "Make a class subject optional, taken only by the listed scholars (each actively enrolled in the class), " +
+      "or whole-class again (optional false; studentIds ignored). Scholars who don't take an optional subject " +
+      "have no score-sheet row, subject result or report-card line for it, so their totals and averages are " +
+      "untouched. A scholar who stops taking it loses their unsubmitted marks for it. 409 while one of its " +
+      "sheets is submitted and that term's report cards aren't all published.",
+    requestParams: academicStructureIdParamsSchema,
+    requestBody: setClassSubjectScholarsSchema,
+    responses: { 200: { description: "OK", schema: ClassSubjectScholarsSchema } },
   },
   "DELETE /api/class-subject-assignments/:id": {
     summary:

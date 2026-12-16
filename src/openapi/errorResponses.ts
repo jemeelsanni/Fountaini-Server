@@ -67,6 +67,8 @@ export const CONFLICT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "PUT /api/classes/:id/results/:termId/ratings",
   "POST /api/academic-sessions/:id/traits",
   "DELETE /api/class-subject-assignments/:id",
+  // Changing who takes a subject while one of its sheets is submitted.
+  "PUT /api/class-subject-assignments/:id/scholars",
   "PATCH /api/assessment-components/:id",
   "DELETE /api/assessment-components/:id",
   "PATCH /api/grade-bands/:id",

@@ -334,7 +334,8 @@ export async function getResultForStudentTerm(
   });
   // The subjects this card covers in the student's class: the Early Years
   // sheet prints a checklist section per subject, graded or not, and a
-  // parent can't read the class's subject list any other way.
+  // parent can't read the class's subject list any other way. An optional
+  // subject counts only for the scholars who take it.
   const assignments = await prisma.classSubjectAssignment.findMany({
     where: {
       classId: enrollment.classId,
@@ -342,6 +343,7 @@ export async function getResultForStudentTerm(
       ...(enrollment.class.programme === "MADRASSAH"
         ? {}
         : { subject: { type: result.programme === "MADRASSAH" ? "MADRASSAH" : "ACADEMIC" } }),
+      OR: [{ optional: false }, { takers: { some: { studentId } } }],
     },
     select: { subject: { select: { name: true } } },
   });
