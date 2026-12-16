@@ -506,3 +506,23 @@ describe("GET /api/students/:id/scores — per-component marks", () => {
     expect(res.body[0]).toMatchObject({ classHighest: 80, classAverage: 62, classLowest: 41 });
   });
 });
+
+describe("PUT .../scores — whole marks only", () => {
+  it("rejects a decimal mark and accepts a whole one", async () => {
+    const { session, term, klass, subject, ca1 } = await setupClassroom();
+    const { staff, token } = await createTeacher("teacher@test.local");
+    const assignment = await createAssignment(klass.id, subject.id, staff.id, session.id);
+    const student = await createBareStudent("ADM-001");
+    await enrollStudent(student.id, klass.id, session.id);
+    const put = (rawScore: number) =>
+      request(server)
+        .put(`/api/class-subject-assignments/${assignment.id}/scores`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ termId: term.id, entries: [{ studentId: student.id, assessmentComponentId: ca1.id, rawScore }] });
+
+    const decimal = await put(19.5);
+    expect(decimal.status).toBe(400);
+    expect(JSON.stringify(decimal.body)).toMatch(/whole numbers/);
+    expect((await put(19)).status).toBe(200);
+  });
+});

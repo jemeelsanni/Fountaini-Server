@@ -5,6 +5,7 @@ import type {
   CreateClassBody,
   CreateClassFormTeacherBody,
   CreateClassSubjectAssignmentBody,
+  SetClassSubjectScholarsBody,
   CreateSubjectBody,
   UpdateClassBody,
   UpdateSubjectBody,
@@ -110,6 +111,11 @@ export async function listClassSubjectAssignments(req: Request, res: Response): 
     req.principal?.roles.has("TEACHER") ? (req.principal.staffId ?? undefined) : queryTeacherId;
 
   res.status(200).json(await service.listClassSubjectAssignments({ teacherId, classId }));
+}
+
+export async function setClassSubjectScholars(req: Request, res: Response): Promise<void> {
+  const { id } = req.params as unknown as IdParams;
+  res.status(200).json(await service.setClassSubjectScholars(id, req.body as SetClassSubjectScholarsBody));
 }
 
 export async function deleteClassSubjectAssignment(req: Request, res: Response): Promise<void> {

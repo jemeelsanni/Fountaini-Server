@@ -125,8 +125,21 @@ export const createClassSubjectAssignmentSchema = z.object({
   subjectId: z.string().min(1),
   teacherId: z.string().min(1),
   academicSessionId: z.string().min(1),
+  /// Taken only by the scholars chosen afterwards (PUT .../scholars), not
+  /// the whole class.
+  optional: z.boolean().optional(),
 });
 export type CreateClassSubjectAssignmentBody = z.infer<typeof createClassSubjectAssignmentSchema>;
+
+/// optional false: the whole class takes the subject (studentIds is
+/// ignored). optional true: only studentIds do.
+export const setClassSubjectScholarsSchema = z
+  .object({
+    optional: z.boolean(),
+    studentIds: z.array(z.string().min(1)).max(500),
+  })
+  .strict();
+export type SetClassSubjectScholarsBody = z.infer<typeof setClassSubjectScholarsSchema>;
 
 export const createClassFormTeacherSchema = z.object({
   classId: z.string().min(1),
