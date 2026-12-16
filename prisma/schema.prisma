@@ -297,6 +297,7 @@ model Student {
   enrollments            Enrollment[]
   scores                 Score[]
   subjectResults         SubjectResult[]
+  optionalSubjects       ClassSubjectStudent[]
   results                Result[]
   sessionResults         SessionResult[]
   madrassahProgress      MadrassahProgress[]
@@ -457,20 +458,20 @@ enum ClassCategory {
 }
 
 model Class {
-  id        String    @id @default(cuid())
+  id        String         @id @default(cuid())
   gradeName String // e.g. "JSS1", "Primary 4"
   /// Nullable: schools/classes without streams simply leave this blank.
   arm       String? // e.g. "A", "B"
   order     Int // display / promotion order across grade levels
-  programme Programme @default(ACADEMIC)
+  programme Programme      @default(ACADEMIC)
   /// Set when the class is created (an academic class must have one); see
   /// ClassCategory.
   category  ClassCategory?
   /// false = disabled: kept with its history (students, scores, fees) but
   /// takes no new enrollments, transfers or subject assignments, and is
   /// hidden from pickers. A class with nothing linked is deleted instead.
-  isActive  Boolean   @default(true)
-  createdAt DateTime  @default(now())
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
 
   enrollments             Enrollment[]
   classSubjectAssignments ClassSubjectAssignment[]
@@ -490,21 +491,21 @@ enum SubjectType {
 }
 
 model Subject {
-  id        String      @id @default(cuid())
-  name      String
-  code      String      @unique
-  type      SubjectType @default(ACADEMIC)
+  id          String      @id @default(cuid())
+  name        String
+  code        String      @unique
+  type        SubjectType @default(ACADEMIC)
   /// false = disabled: kept with its scores and results but can't be
   /// assigned to a class again, and is hidden from pickers. A subject with
   /// nothing recorded against it is deleted instead.
-  isActive  Boolean     @default(true)
+  isActive    Boolean     @default(true)
   /// The subject's name in Arabic, printed on the Islamiyyah report sheet
   /// in place of `name`. Null prints `name`.
-  arabicName String?
+  arabicName  String?
   /// Where the subject prints on the Islamiyyah report sheet, lowest first.
   /// Null prints after the numbered ones, by name.
   reportOrder Int?
-  createdAt DateTime    @default(now())
+  createdAt   DateTime    @default(now())
 
   classSubjectAssignments ClassSubjectAssignment[]
   sessionSubjectAverages  SessionSubjectAverage[]
@@ -520,15 +521,15 @@ model Subject {
 /// name is unique case-insensitively — see the raw-SQL index note at the
 /// top of this file; the service maps its P2002 to a 400.
 model SubjectTemplate {
-  id          String   @id @default(cuid())
+  id          String         @id @default(cuid())
   name        String
   description String?
   /// Which classes this template is for (an academic class's page suggests
   /// the template matching its category); see ClassCategory. Null for a
   /// Weekday Islamiyyah template, just like those groups have no category.
   category    ClassCategory?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
 
   subjects SubjectTemplateSubject[]
 }
@@ -559,14 +560,35 @@ model ClassSubjectAssignment {
   teacher           Staff           @relation(fields: [teacherId], references: [id])
   academicSessionId String
   academicSession   AcademicSession @relation(fields: [academicSessionId], references: [id])
+  /// An optional subject is taken only by the scholars listed in
+  /// ClassSubjectStudent (say, one Basic 4 scholar who takes an extra
+  /// subject, or a Secondary elective). Everyone else in the class has no
+  /// score sheet row, no subject result and no report-card line for it, so
+  /// their totals and averages are untouched. Not optional: the whole class.
+  optional          Boolean         @default(false)
   createdAt         DateTime        @default(now())
 
   scores           Score[]
   subjectResults   SubjectResult[]
   timetableEntries TimetableEntry[]
+  takers           ClassSubjectStudent[]
 
   @@unique([classId, subjectId, academicSessionId])
   @@index([teacherId])
+}
+
+/// The scholars who take an optional class subject (see
+/// ClassSubjectAssignment.optional). Ignored while the subject isn't
+/// optional.
+model ClassSubjectStudent {
+  classSubjectAssignmentId String
+  classSubjectAssignment   ClassSubjectAssignment @relation(fields: [classSubjectAssignmentId], references: [id], onDelete: Cascade)
+  studentId                String
+  student                  Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  createdAt                DateTime               @default(now())
+
+  @@id([classSubjectAssignmentId, studentId])
+  @@index([studentId])
 }
 
 /// The form/class teacher for a class, one per academic session — the

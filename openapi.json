@@ -2106,6 +2106,10 @@
             "type": "string",
             "description": "cuid"
           },
+          "optional": {
+            "type": "boolean",
+            "description": "Taken only by the scholars listed for it, not the whole class."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -2117,6 +2121,7 @@
           "subjectId",
           "teacherId",
           "academicSessionId",
+          "optional",
           "createdAt"
         ]
       },
@@ -2139,15 +2144,43 @@
               },
               "academicSession": {
                 "$ref": "#/components/schemas/AcademicSession"
+              },
+              "studentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "cuid"
+                },
+                "description": "Who takes an optional subject; empty when it isn't optional."
               }
             },
             "required": [
               "class",
               "subject",
               "teacher",
-              "academicSession"
+              "academicSession",
+              "studentIds"
             ]
           }
+        ]
+      },
+      "ClassSubjectScholars": {
+        "type": "object",
+        "properties": {
+          "optional": {
+            "type": "boolean"
+          },
+          "studentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "cuid"
+            }
+          }
+        },
+        "required": [
+          "optional",
+          "studentIds"
         ]
       },
       "ClassFormTeacher": {
@@ -13111,6 +13144,9 @@
                   "academicSessionId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "optional": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -13260,6 +13296,127 @@
                       "$ref": "#/components/schemas/MustChangePasswordError"
                     }
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-subject-assignments/{id}/scholars": {
+      "put": {
+        "summary": "Make a class subject optional, taken only by the listed scholars (each actively enrolled in the class), or whole-class again (optional false; studentIds ignored). Scholars who don't take an optional subject have no score-sheet row, subject result or report-card line for it, so their totals and averages are untouched. A scholar who stops taking it loses their unsubmitted marks for it. 409 while one of its sheets is submitted and that term's report cards aren't all published.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "studentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 500
+                  }
+                },
+                "required": [
+                  "optional",
+                  "studentIds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassSubjectScholars"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the resource's current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
                 }
               }
             }
@@ -14971,7 +15128,7 @@
                         },
                         "rawScore": {
                           "type": [
-                            "number",
+                            "integer",
                             "null"
                           ],
                           "minimum": 0

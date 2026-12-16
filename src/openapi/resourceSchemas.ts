@@ -506,6 +506,9 @@ export const ClassSubjectAssignmentSchema = z
     subjectId: id(),
     teacherId: id(),
     academicSessionId: id(),
+    optional: z.boolean().openapi({
+      description: "Taken only by the scholars listed for it, not the whole class.",
+    }),
     createdAt: isoDateTime(),
   })
   .openapi("ClassSubjectAssignment");
@@ -515,7 +518,12 @@ export const ClassSubjectAssignmentWithRelationsSchema = ClassSubjectAssignmentS
   subject: SubjectSchema,
   teacher: StaffSchema,
   academicSession: AcademicSessionSchema,
+  studentIds: z.array(id()).openapi({ description: "Who takes an optional subject; empty when it isn't optional." }),
 }).openapi("ClassSubjectAssignmentWithRelations");
+
+export const ClassSubjectScholarsSchema = z
+  .object({ optional: z.boolean(), studentIds: z.array(id()) })
+  .openapi("ClassSubjectScholars");
 
 export const ClassFormTeacherSchema = z
   .object({

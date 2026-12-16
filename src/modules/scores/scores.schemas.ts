@@ -10,7 +10,7 @@ export const bulkUpsertScoresSchema = z.object({
       z.object({
         studentId: z.string().min(1),
         assessmentComponentId: z.string().min(1),
-        rawScore: z.coerce.number().nonnegative(),
+        rawScore: z.coerce.number().int("Scores must be whole numbers").nonnegative(),
       }),
     )
     .min(1),

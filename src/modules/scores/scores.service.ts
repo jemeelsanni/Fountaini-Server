@@ -3,6 +3,7 @@ import { resolveStudentAccessLevel } from "../../authorization/scopeResolvers.js
 import type { Principal } from "../../authorization/types.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../errors/AppError.js";
+import { takingSubject } from "../academic-structure/optionalSubjects.js";
 import { subjectCardWhere } from "../results/reportCards.js";
 import { computeResultsForClass, publishedCardKeysForStudent } from "../results/results.service.js";
 import type { BulkUpsertScoresBody, ClassScoreSheetsQuery } from "./scores.schemas.js";
@@ -88,7 +89,7 @@ export async function getRoster(assignmentId: string) {
     include: { student: true },
     orderBy: { student: { lastName: "asc" } },
   });
-  return enrollments.map((e) => e.student);
+  return (await takingSubject(prisma, assignment, enrollments)).map((e) => e.student);
 }
 
 export async function bulkUpsertScores(assignmentId: string, actorUserId: string, input: BulkUpsertScoresBody) {
@@ -115,6 +116,7 @@ export async function bulkUpsertScores(assignmentId: string, actorUserId: string
     },
   });
   const enrolledStudentIds = new Set(enrollments.map((e) => e.studentId));
+  const takerIds = new Set((await takingSubject(prisma, assignment, enrollments)).map((e) => e.studentId));
 
   for (const entry of input.entries) {
     const component = componentById.get(entry.assessmentComponentId);
@@ -130,6 +132,9 @@ export async function bulkUpsertScores(assignmentId: string, actorUserId: string
     }
     if (!enrolledStudentIds.has(entry.studentId)) {
       throw AppError.badRequest(`Student ${entry.studentId} is not actively enrolled in this class/session`);
+    }
+    if (!takerIds.has(entry.studentId)) {
+      throw AppError.badRequest(`Student ${entry.studentId} doesn't take this optional subject`);
     }
   }
 
@@ -248,11 +253,19 @@ export async function submitScores(assignmentId: string, actorUserId: string, te
     throw AppError.badRequest("No assessment components are configured for this academic session");
   }
 
-  const enrollments = await prisma.enrollment.findMany({
+  const classEnrollments = await prisma.enrollment.findMany({
     where: { classId: assignment.classId, academicSessionId: assignment.academicSessionId, status: "ACTIVE" },
   });
-  if (enrollments.length === 0) {
+  if (classEnrollments.length === 0) {
     throw AppError.badRequest("No students are actively enrolled in this class for this session");
+  }
+  // Only the scholars who take the subject: an optional subject needs no
+  // score, and gets no subject result, for anyone else in the class.
+  const enrollments = await takingSubject(prisma, assignment, classEnrollments);
+  if (enrollments.length === 0) {
+    throw AppError.badRequest(
+      "No scholar takes this optional subject yet — choose who takes it on the class page first",
+    );
   }
   const programme = cardOfAssignment(assignment);
   const lockedReason = await cardsLockedReason(
@@ -437,7 +450,7 @@ export async function getClassScoreSheets(classId: string, termId: string, query
     throw AppError.notFound("Class not found");
   }
 
-  const [assignments, components, enrolledCount] = await Promise.all([
+  const [assignments, components, classEnrollments] = await Promise.all([
     prisma.classSubjectAssignment.findMany({
       where: {
         classId,
@@ -452,13 +465,18 @@ export async function getClassScoreSheets(classId: string, termId: string, query
       orderBy: { subject: { name: "asc" } },
     }),
     prisma.assessmentComponent.count({ where: { academicSessionId: term.academicSessionId } }),
-    prisma.enrollment.count({
+    prisma.enrollment.findMany({
       where: { classId, academicSessionId: term.academicSessionId, status: "ACTIVE" },
+      select: { studentId: true },
     }),
   ]);
+  const takersById = new Map<string, Set<string>>();
+  for (const a of assignments) {
+    takersById.set(a.id, new Set((await takingSubject(prisma, a, classEnrollments)).map((e) => e.studentId)));
+  }
 
   const grouped = await prisma.score.groupBy({
-    by: ["classSubjectAssignmentId", "status"],
+    by: ["classSubjectAssignmentId", "status", "studentId"],
     where: { classSubjectAssignmentId: { in: assignments.map((a) => a.id) }, termId },
     _count: { _all: true },
   });
@@ -470,7 +488,8 @@ export async function getClassScoreSheets(classId: string, termId: string, query
   const submittedAtById = new Map(submittedAt.map((r) => [r.classSubjectAssignmentId, r._max.submittedAt]));
 
   return assignments.map((a) => {
-    const counts = grouped.filter((g) => g.classSubjectAssignmentId === a.id);
+    const takers = takersById.get(a.id)!;
+    const counts = grouped.filter((g) => g.classSubjectAssignmentId === a.id && takers.has(g.studentId));
     const entered = counts.reduce((sum, g) => sum + g._count._all, 0);
     const status: SheetStatus = counts.some((g) => g.status === "SUBMITTED")
       ? "SUBMITTED"
@@ -484,7 +503,7 @@ export async function getClassScoreSheets(classId: string, termId: string, query
       teacher: a.teacher,
       status,
       enteredCount: entered,
-      expectedCount: components * enrolledCount,
+      expectedCount: components * takers.size,
       submittedAt: status === "SUBMITTED" ? (submittedAtById.get(a.id) ?? null) : null,
     };
   });
@@ -515,7 +534,7 @@ export async function getScoresForAssignment(assignmentId: string, termId: strin
     throw AppError.badRequest("Term does not belong to this assignment's academic session");
   }
 
-  const [enrollments, components, scores] = await Promise.all([
+  const [classEnrollments, components, scores] = await Promise.all([
     prisma.enrollment.findMany({
       where: { classId: assignment.classId, academicSessionId: assignment.academicSessionId, status: "ACTIVE" },
       include: { student: true },
@@ -529,6 +548,8 @@ export async function getScoresForAssignment(assignmentId: string, termId: strin
       where: { classSubjectAssignmentId: assignmentId, termId },
     }),
   ]);
+
+  const enrollments = await takingSubject(prisma, assignment, classEnrollments);
 
   const scoreKey = (studentId: string, assessmentComponentId: string) => `${studentId}:${assessmentComponentId}`;
   const scoreMap = new Map(scores.map((s) => [scoreKey(s.studentId, s.assessmentComponentId), s]));
