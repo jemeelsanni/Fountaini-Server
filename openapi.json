@@ -2364,6 +2364,21 @@
           "gradePoint"
         ]
       },
+      "GradingScaleWithBandsAndWarning": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GradingScaleWithBands"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "warning": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "ScoreSheet": {
         "type": "object",
         "properties": {
@@ -14370,6 +14385,148 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace all of a grading scale's bands in one save: a band with an id is updated, one without is created, and an existing band left out is deleted. Only the final set is checked, so a boundary can move between neighbouring bands without an intermediate overlap. 400 if a listed id isn't on this scale, an id or grade label repeats, a range is invalid, or two ranges overlap; nothing is written then. remark/gradePoint left out are cleared. Gaps in 0-100 are allowed, with the same `warning` string as POST .../bands. Returns the scale with its bands.",
+        "description": "Roles: ADMIN.",
+        "x-roles": [
+          "ADMIN"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bands": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "grade": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minScore": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "minimum": 0
+                        },
+                        "maxScore": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "remark": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "minLength": 1
+                        },
+                        "gradePoint": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "grade",
+                        "minScore",
+                        "maxScore"
+                      ]
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "bands"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradingScaleWithBandsAndWarning"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted to perform this action, OR the caller's account must change its password first (see MustChangePasswordError) — requireAuth enforces the second case before this route's own guard ever runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MustChangePasswordError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists at this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
                 }
               }
             }
